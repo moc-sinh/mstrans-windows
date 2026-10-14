@@ -1,0 +1,68 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace TransLinguaWindows;
+
+public static class RuntimeSelfCheck
+{
+	public static async Task<bool> RunAsync()
+	{
+		Dictionary<string, bool> checks = new Dictionary<string, bool>();
+		string errorType = null;
+		try
+		{
+			checks["version"] = AppIdentity.DisplayVersion == "1.10.0";
+			checks["languages"] = (from x in LanguageCatalog.All.Take(4)
+				select x.Code).SequenceEqual(new string[4] { "en", "zh-Hans", "zh-Hant", "vi" });
+			checks["standalone_function_keys"] = Enumerable.Range(1, 11).All((int i) => new ShortcutBinding
+			{
+				Ctrl = false,
+				Alt = false,
+				MainKey = "F" + i
+			}.TryGetNative(out uint modifiers, out uint _, out string _) && modifiers == 16384);
+			using Bitmap bitmap = new Bitmap(1000, 300);
+			using (Graphics graphics = Graphics.FromImage(bitmap))
+			{
+				using Font font = new Font("Segoe UI", 24f);
+				using Font font2 = new Font("Microsoft YaHei", 24f);
+				graphics.Clear(Color.FromArgb(20, 25, 30));
+				graphics.DrawString("Invoice INV-2048 USD 12,500", font, Brushes.White, 30f, 25f);
+				graphics.DrawString("Vui lòng kiểm tra hóa đơn.", font, Brushes.White, 30f, 90f);
+				graphics.DrawString("请确认收到文件。", font2, Brushes.White, 30f, 155f);
+			}
+			using MemoryStream stream = new MemoryStream();
+			bitmap.Save(stream, ImageFormat.Png);
+			ConversationSnapshot conversationSnapshot = await VisibleConversationCapture.ReadOcrAsync(stream.ToArray(), "eng+vie+chi_sim+chi_tra", CancellationToken.None);
+			checks["ocr_english_code"] = conversationSnapshot.Lines.Any((string x) => x.Contains("INV-2048"));
+			checks["ocr_vietnamese"] = conversationSnapshot.Lines.Any((string x) => x.Contains("hóa"));
+			checks["ocr_chinese"] = conversationSnapshot.Lines.Any((string x) => x.Contains("确认"));
+			checks["native_dependencies"] = conversationSnapshot.Lines.Count >= 3;
+		}
+		catch (Exception ex)
+		{
+			errorType = ex.GetType().Name + "/" + ex.GetBaseException().GetType().Name;
+		}
+		bool flag = errorType == null && checks.Count == 7 && checks.Values.All((bool x) => x);
+		Directory.CreateDirectory(AppDataPaths.RootDirectory);
+		File.WriteAllText(Path.Combine(AppDataPaths.RootDirectory, "self-check.json"), JsonSerializer.Serialize(new
+		{
+			pass = flag,
+			version = AppIdentity.DisplayVersion,
+			checks = checks,
+			errorType = errorType,
+			apiRequests = 0,
+			productionSettingsRead = false
+		}, new JsonSerializerOptions
+		{
+			WriteIndented = true
+		}));
+		return flag;
+	}
+}

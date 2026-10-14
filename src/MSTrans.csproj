@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>MSTrans</AssemblyName>
+    <RootNamespace>TransLinguaWindows</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>12.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ApplicationIcon>Assets\mstrans.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.10.0</Version>
+    <AssemblyVersion>1.10.0.0</AssemblyVersion>
+    <FileVersion>1.10.0.0</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Company>MSTrans</Company>
+    <Product>MSTrans</Product>
+    <Deterministic>true</Deterministic>
+    <!-- Decompiled 1.9.9 code carries nullable/obsolete noise; keep the 1.9.5 suppression list until the code is cleaned. -->
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8619;CS8620;CS8625;CS8629;CS8631;CS8634;CS8714;CS0618;CS0649;CS0169;CS0414;CA1416;CS1998;CS4014;CS0162;CS8321;WFAC010</NoWarn>
+    <GenerateResourceUsePreserializedResources>true</GenerateResourceUsePreserializedResources>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Tesseract" Version="5.2.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\mstrans.ico" />
+    <Resource Include="Assets\mstrans-symbol.png" />
+    <EmbeddedResource Include="Assets\ocr-pack.zip" LogicalName="MSTrans.OcrPack.zip" />
+  </ItemGroup>
+  <!-- Publish: single-file, ReadyToRun, English satellite resources only. The OCR pack already ships
+       tesseract50.dll + leptonica for x64, so the NuGet copies are dropped from the bundle (as in 1.9.4+). -->
+  <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
+  </PropertyGroup>
+  <Target Name="MSTransDropDuplicateTesseractNatives" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <_MSTransDuplicateNative Include="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'tesseract50.dll' Or '%(Filename)%(Extension)' == 'leptonica-1.82.0.dll'" />
+      <ResolvedFileToPublish Remove="@(_MSTransDuplicateNative)" />
+    </ItemGroup>
+    <Message Importance="high" Text="MSTrans: dropped @(_MSTransDuplicateNative->Count()) duplicate Tesseract natives from the bundle" />
+  </Target>
+</Project>

@@ -1,0 +1,1320 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+
+namespace TransLinguaWindows;
+
+public sealed class ConversationContextTracker : IDisposable
+{
+	private sealed class TrackedMessage
+	{
+		public string Speaker = "unknown";
+
+		public string Text = "";
+
+		public string Key = "";
+	}
+
+	private sealed class ConversationBuffer
+	{
+		public readonly List<TrackedMessage> Messages = new List<TrackedMessage>();
+
+		public readonly List<TranslationMemoryEntry> Memory = new List<TranslationMemoryEntry>();
+
+		public string AppId = "";
+
+		public string Title = "";
+
+		public string ContactKey = "";
+
+		public nint Handle;
+
+		public DateTime LastReadUtc;
+
+		public DateTime LastUsedUtc;
+	}
+
+	private sealed record VisibleMessage(string Speaker, string Text, string Key);
+
+	public sealed record ChatContact(nint Handle, string AppId, string Title, string Key);
+
+	public const string SourceName = "background_buffer";
+
+	private const int IdleIntervalMs = 1000;
+
+	private const int BaseIntervalMs = 1500;
+
+	private const int MaxIntervalMs = 6000;
+
+	private const int MaxBufferMessages = 120;
+
+	private const int MaxConversations = 8;
+
+	private const int MaxMemoryEntries = 6;
+
+	private const int MaxRowText = 1300;
+
+	private const int MaxNodesPerRow = 400;
+
+	private static readonly TimeSpan ConversationTtl = TimeSpan.FromHours(2.0);
+
+	private static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(3.0);
+
+	private static readonly TimeSpan RefreshBudget = TimeSpan.FromMilliseconds(500.0);
+
+	private static readonly TimeSpan FullReadEvery = TimeSpan.FromSeconds(12.0);
+
+	private static readonly Regex StatusLine = new Regex("^(đã xem|đã nhận|đã gửi|đang gửi|seen|delivered|sent|sending|read|typing…?|typing\\.\\.\\.|đang soạn tin.*|is typing.*|hôm nay|hôm qua|today|yesterday|tin nhắn mới|new messages?|\\d+ tin nhắn chưa đọc|\\d+ unread messages?)$", RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+	private static readonly Regex Spaces = new Regex("\\s+", RegexOptions.Compiled);
+
+	private readonly object _gate = new object();
+
+	private readonly List<ConversationBuffer> _conversations = new List<ConversationBuffer>();
+
+	private readonly AutoResetEvent _wake = new AutoResetEvent(initialState: false);
+
+	private Thread? _thread;
+
+	private volatile bool _stopping;
+
+	private Func<AppSettings>? _settings;
+
+	private Func<bool>? _available;
+
+	private Action? _chatFocused;
+
+	private TaskCompletionSource<bool>? _refreshRequest;
+
+	private ConversationBuffer? _current;
+
+	private AutomationElement? _container;
+
+	private nint _containerWindow;
+
+	private string _lastSignature = "";
+
+	private DateTime _lastFullReadUtc;
+
+	private nint _lastForeground;
+
+	private ChatWindowInfo? _lastChat;
+
+	private bool _lastTitleFound;
+
+	public static ConversationContextTracker Shared { get; } = new ConversationContextTracker();
+
+	public bool IsRunning
+	{
+		get
+		{
+			Thread thread = _thread;
+			if (thread != null && thread.IsAlive)
+			{
+				return !_stopping;
+			}
+			return false;
+		}
+	}
+
+	public ChatContact? LastContact
+	{
+		get
+		{
+			lock (_gate)
+			{
+				ConversationBuffer current = _current;
+				if (current == null || current.ContactKey.Length == 0)
+				{
+					return null;
+				}
+				return new ChatContact(current.Handle, current.AppId, current.Title, current.ContactKey);
+			}
+		}
+	}
+
+	[DllImport("user32.dll")]
+	private static extern short GetAsyncKeyState(int key);
+
+	public void Start(Func<AppSettings> settings, Func<bool> available, Action? chatFocused = null)
+	{
+		lock (_gate)
+		{
+			if (_thread != null)
+			{
+				return;
+			}
+			_settings = settings;
+			_available = available;
+			_chatFocused = chatFocused;
+			_stopping = false;
+			_thread = new Thread(Run)
+			{
+				IsBackground = true,
+				Name = "MSTrans.ContextTracker",
+				Priority = ThreadPriority.BelowNormal
+			};
+			_thread.SetApartmentState(ApartmentState.MTA);
+			_thread.Start();
+		}
+		DiagnosticLog.Info("context.background.start");
+	}
+
+	public void Clear()
+	{
+		lock (_gate)
+		{
+			_conversations.Clear();
+			_current = null;
+		}
+		_lastSignature = "";
+	}
+
+	public void Dispose()
+	{
+		_stopping = true;
+		_wake.Set();
+		Clear();
+		TaskCompletionSource<bool> refreshRequest;
+		lock (_gate)
+		{
+			refreshRequest = _refreshRequest;
+			_refreshRequest = null;
+		}
+		refreshRequest?.TrySetResult(result: false);
+	}
+
+	public async Task<ChatContextSnapshot> CaptureAsync(ChatWindowInfo chat, string selectedText, PixelRect? selectedBounds, (int X, int Y) cursor, AppSettings settings, CancellationToken cancellationToken, string direction = "unknown")
+	{
+		if (!IsRunning || !settings.ContextEnabled || !settings.BackgroundContextEnabled || settings.ContextMessageLimit <= 0 || string.IsNullOrWhiteSpace(selectedText) || !ChatWindows.IsCurrent(chat) || ChatWindows.GetForegroundWindow() != chat.Handle)
+		{
+			return await ChatContextCapture.CaptureAsync(chat, selectedText, selectedBounds, cursor, settings, cancellationToken, direction);
+		}
+		int limit = ChatContextPolicy.EffectiveMessageLimit(settings);
+		int maxCharacters = ChatContextPolicy.EffectiveMaxCharacters(settings);
+		Stopwatch timer = Stopwatch.StartNew();
+		if (!IsFresh(chat, (direction == "outgoing") ? TimeSpan.FromSeconds(1.5) : FreshFor))
+		{
+			await RefreshAsync(cancellationToken);
+		}
+		bool located;
+		ChatContextSnapshot snapshot = FromBuffer(chat, selectedText, direction, limit, out located);
+		if (!located && direction != "outgoing" && timer.ElapsedMilliseconds < 250)
+		{
+			await RefreshAsync(cancellationToken);
+			snapshot = FromBuffer(chat, selectedText, direction, limit, out located);
+		}
+		cancellationToken.ThrowIfCancellationRequested();
+		IReadOnlyList<TranslationMemoryEntry> readOnlyList2;
+		if (!settings.UseTranslationMemory)
+		{
+			IReadOnlyList<TranslationMemoryEntry> readOnlyList = Array.Empty<TranslationMemoryEntry>();
+			readOnlyList2 = readOnlyList;
+		}
+		else
+		{
+			readOnlyList2 = MemoryFor(chat);
+		}
+		IReadOnlyList<TranslationMemoryEntry> memory = readOnlyList2;
+		ContactProfile profile = ProfileFor(chat, settings);
+		if ((object)snapshot != null && (located || direction == "outgoing"))
+		{
+			DiagnosticLog.Info("context.background.hit", $"app={chat.AppId} direction={direction} located={located.ToString().ToLowerInvariant()} count={snapshot.Messages.Count} ms={timer.ElapsedMilliseconds}");
+			return ChatContextPolicy.Normalize(snapshot with
+			{
+				Memory = memory,
+				Profile = profile
+			}, limit, maxCharacters);
+		}
+		ChatContextSnapshot chatContextSnapshot = await ChatContextCapture.CaptureAsync(chat, selectedText, selectedBounds, cursor, settings, cancellationToken, direction);
+		if (chatContextSnapshot.HasUsableContext)
+		{
+			DiagnosticLog.Info("context.background.fallback", $"app={chat.AppId} direction={direction} result=live ms={timer.ElapsedMilliseconds}");
+			return chatContextSnapshot with
+			{
+				Memory = memory,
+				Profile = profile
+			};
+		}
+		if ((object)snapshot != null && snapshot.Messages.Count > 0)
+		{
+			DiagnosticLog.Info("context.background.fallback", $"app={chat.AppId} direction={direction} result=tail ms={timer.ElapsedMilliseconds}");
+			return ChatContextPolicy.Normalize(snapshot with
+			{
+				Confidence = "medium",
+				Memory = memory,
+				Profile = profile
+			}, limit, maxCharacters);
+		}
+		return chatContextSnapshot with
+		{
+			Memory = memory,
+			Profile = profile
+		};
+	}
+
+	public ChatContact? ContactFor(ChatWindowInfo chat)
+	{
+		lock (_gate)
+		{
+			ConversationBuffer current = _current;
+			if (current == null || current.Handle != chat.Handle || current.ContactKey.Length == 0)
+			{
+				return null;
+			}
+			return new ChatContact(current.Handle, current.AppId, current.Title, current.ContactKey);
+		}
+	}
+
+	private ContactProfile? ProfileFor(ChatWindowInfo chat, AppSettings settings)
+	{
+		if (!settings.UseContactMemory || settings.ConnectionMode == "gateway")
+		{
+			return null;
+		}
+		ChatContact chatContact = ContactFor(chat);
+		if ((object)chatContact == null)
+		{
+			return null;
+		}
+		try
+		{
+			ContactProfile contactProfile = ContactMemory.Shared.Get(chatContact.Key);
+			return (contactProfile == null || contactProfile.IsEmpty) ? null : contactProfile;
+		}
+		catch (Exception error)
+		{
+			DiagnosticLog.Error("contact.get", error);
+			return null;
+		}
+	}
+
+	public ChatContextSnapshot ContextBefore(ChatWindowInfo chat, string text, AppSettings settings, string contactKey)
+	{
+		ContactProfile contactProfile = null;
+		if (settings.UseContactMemory && settings.ConnectionMode != "gateway" && contactKey.Length > 0)
+		{
+			try
+			{
+				contactProfile = ContactMemory.Shared.Get(contactKey);
+				if (contactProfile != null && contactProfile.IsEmpty)
+				{
+					contactProfile = null;
+				}
+			}
+			catch (Exception error)
+			{
+				DiagnosticLog.Error("contact.get", error);
+			}
+		}
+		int num = ChatContextPolicy.EffectiveMessageLimit(settings);
+		int maxCharacters = ChatContextPolicy.EffectiveMaxCharacters(settings);
+		IReadOnlyList<TranslationMemoryEntry> memory = Array.Empty<TranslationMemoryEntry>();
+		ChatContextSnapshot chatContextSnapshot = null;
+		lock (_gate)
+		{
+			ConversationBuffer conversationBuffer = _conversations.FirstOrDefault((ConversationBuffer x) => x.Handle == chat.Handle && x.ContactKey.Length > 0 && x.ContactKey == contactKey);
+			if (conversationBuffer != null)
+			{
+				if (settings.UseTranslationMemory)
+				{
+					memory = conversationBuffer.Memory.TakeLast(4).ToArray();
+				}
+				if (settings.ContextEnabled && settings.ContextMessageLimit > 0 && conversationBuffer.Messages.Count > 0)
+				{
+					chatContextSnapshot = SnapshotFrom(conversationBuffer, text, num, out var located);
+					if (!located)
+					{
+						chatContextSnapshot = null;
+					}
+				}
+			}
+		}
+		ChatContextSnapshot obj = chatContextSnapshot ?? ChatContextSnapshot.Empty;
+		return ChatContextPolicy.Normalize(obj with
+		{
+			Memory = memory,
+			Profile = contactProfile
+		}, num, maxCharacters);
+	}
+
+	public void RecordTranslation(ChatWindowInfo chat, string source, string translation, string direction)
+	{
+		if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(translation))
+		{
+			return;
+		}
+		lock (_gate)
+		{
+			ConversationBuffer current = _current;
+			if (current != null && current.Handle == chat.Handle)
+			{
+				TranslationMemoryEntry item = new TranslationMemoryEntry(direction, Truncate(ChatContextPolicy.CleanMessage(source), 400), Truncate(ChatContextPolicy.CleanMessage(translation), 400));
+				current.Memory.RemoveAll((TranslationMemoryEntry x) => string.Equals(x.Source, item.Source, StringComparison.Ordinal));
+				current.Memory.Add(item);
+				if (current.Memory.Count > 6)
+				{
+					current.Memory.RemoveRange(0, current.Memory.Count - 6);
+				}
+				current.LastUsedUtc = DateTime.UtcNow;
+			}
+		}
+	}
+
+	public IReadOnlyList<TranslationMemoryEntry> MemoryFor(ChatWindowInfo chat)
+	{
+		lock (_gate)
+		{
+			ConversationBuffer current = _current;
+			if (current == null || current.Handle != chat.Handle || current.Memory.Count == 0)
+			{
+				return Array.Empty<TranslationMemoryEntry>();
+			}
+			return current.Memory.TakeLast(4).ToArray();
+		}
+	}
+
+	private bool HasBuffer(ChatWindowInfo chat)
+	{
+		lock (_gate)
+		{
+			ConversationBuffer current = _current;
+			return current != null && current.Handle == chat.Handle && current.Messages.Count > 0;
+		}
+	}
+
+	private bool IsFresh(ChatWindowInfo chat, TimeSpan within)
+	{
+		lock (_gate)
+		{
+			ConversationBuffer current = _current;
+			return current != null && current.Handle == chat.Handle && DateTime.UtcNow - current.LastReadUtc < within;
+		}
+	}
+
+	private async Task RefreshAsync(CancellationToken cancellationToken)
+	{
+		TaskCompletionSource<bool> refreshRequest;
+		lock (_gate)
+		{
+			if (_refreshRequest == null)
+			{
+				_refreshRequest = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			}
+			refreshRequest = _refreshRequest;
+		}
+		_wake.Set();
+		await Task.WhenAny(refreshRequest.Task, Task.Delay(RefreshBudget, cancellationToken));
+		cancellationToken.ThrowIfCancellationRequested();
+	}
+
+	private ChatContextSnapshot? FromBuffer(ChatWindowInfo chat, string selectedText, string direction, int limit, out bool located)
+	{
+		located = false;
+		lock (_gate)
+		{
+			ConversationBuffer current = _current;
+			if (current == null || current.Handle != chat.Handle || current.Messages.Count == 0)
+			{
+				return null;
+			}
+			return SnapshotFrom(current, selectedText, limit, out located);
+		}
+	}
+
+	private static ChatContextSnapshot SnapshotFrom(ConversationBuffer current, string selectedText, int limit, out bool located)
+	{
+		int num = FindLast(current.Messages, selectedText);
+		located = num >= 0;
+		IEnumerable<TrackedMessage> source;
+		if (!located)
+		{
+			IEnumerable<TrackedMessage> messages = current.Messages;
+			source = messages;
+		}
+		else
+		{
+			source = current.Messages.Take(num);
+		}
+		ChatContextMessage[] array = (from x in source.TakeLast(limit)
+			select new ChatContextMessage(x.Speaker, x.Text)).ToArray();
+		int num2 = array.Count((ChatContextMessage x) => x.Speaker != "unknown");
+		string confidence = ((array.Length == 0) ? "low" : ((num2 > 0) ? "high" : "medium"));
+		current.LastUsedUtc = DateTime.UtcNow;
+		return new ChatContextSnapshot(array, "background_buffer", confidence, array.Length != 0 && num2 >= Math.Max(1, array.Length / 2));
+	}
+
+	private static int FindLast(List<TrackedMessage> messages, string selectedText)
+	{
+		string text = Collapse(selectedText);
+		if (text.Length == 0)
+		{
+			return -1;
+		}
+		for (int num = messages.Count - 1; num >= 0; num--)
+		{
+			if (string.Equals(Collapse(messages[num].Text), text, StringComparison.OrdinalIgnoreCase))
+			{
+				return num;
+			}
+		}
+		for (int num2 = messages.Count - 1; num2 >= 0; num2--)
+		{
+			if (TransLinguaWindows.ChatContextAdapter.ContainsSelection(messages[num2].Text, text))
+			{
+				return num2;
+			}
+		}
+		for (int num3 = messages.Count - 1; num3 >= 0; num3--)
+		{
+			string text2 = Collapse(messages[num3].Text);
+			if (text2.Length >= 10 && text.Contains(text2, StringComparison.OrdinalIgnoreCase))
+			{
+				int num4;
+				for (num4 = num3; num4 > 0; num4--)
+				{
+					string text3 = Collapse(messages[num4 - 1].Text);
+					if (text3.Length < 2 || !text.Contains(text3, StringComparison.OrdinalIgnoreCase))
+					{
+						break;
+					}
+				}
+				return num4;
+			}
+		}
+		return -1;
+	}
+
+	private void Run()
+	{
+		int millisecondsTimeout = 1000;
+		while (!_stopping)
+		{
+			_wake.WaitOne(millisecondsTimeout);
+			if (_stopping)
+			{
+				break;
+			}
+			TaskCompletionSource<bool> refreshRequest;
+			lock (_gate)
+			{
+				refreshRequest = _refreshRequest;
+				_refreshRequest = null;
+			}
+			bool read = false;
+			try
+			{
+				millisecondsTimeout = Tick(refreshRequest != null, out read);
+			}
+			catch (Exception error)
+			{
+				DiagnosticLog.Error("context.background.failed", error);
+				ResetContainer();
+				millisecondsTimeout = 6000;
+			}
+			refreshRequest?.TrySetResult(read);
+		}
+		DiagnosticLog.Info("context.background.stop");
+	}
+
+	private int Tick(bool forced, out bool read)
+	{
+		read = false;
+		ExpireOld();
+		AppSettings appSettings = _settings?.Invoke();
+		Func<bool> available = _available;
+		if (appSettings == null || !appSettings.ContextEnabled || !appSettings.BackgroundContextEnabled || appSettings.ContextMessageLimit <= 0 || available == null || !available())
+		{
+			ResetContainer();
+			_lastForeground = IntPtr.Zero;
+			return 2000;
+		}
+		nint foregroundWindow = ChatWindows.GetForegroundWindow();
+		if (!ChatWindows.TryGet(foregroundWindow, out ChatWindowInfo info, _lastChat) || (object)info == null)
+		{
+			_lastChat = null;
+			_lastForeground = IntPtr.Zero;
+			return 1000;
+		}
+		if (foregroundWindow != _lastForeground)
+		{
+			_lastForeground = foregroundWindow;
+			ResetContainer();
+			try
+			{
+				_chatFocused?.Invoke();
+			}
+			catch
+			{
+			}
+		}
+		_lastChat = info;
+		if (!forced && (GetAsyncKeyState(1) & 0x8000) != 0)
+		{
+			return 400;
+		}
+		Stopwatch stopwatch = Stopwatch.StartNew();
+		AutomationElement automationElement = EnsureContainer(info);
+		if ((object)automationElement == null)
+		{
+			return 3000;
+		}
+		try
+		{
+			string text = Signature(automationElement);
+			if (!(text != _lastSignature) && !(DateTime.UtcNow - _lastFullReadUtc >= FullReadEvery) && (!forced || HasBuffer(info)))
+			{
+				Touch(info);
+				read = true;
+				return 1500;
+			}
+			IReadOnlyList<VisibleMessage> readOnlyList = ReadMessages(automationElement, info, appSettings.AdaptiveSpeakerEnabled);
+			_lastSignature = text;
+			_lastFullReadUtc = DateTime.UtcNow;
+			if (readOnlyList.Count > 0)
+			{
+				string title = ReadTitle(automationElement, info);
+				string contactKey;
+				IReadOnlyList<string> readOnlyList2 = Merge(info, readOnlyList, title, out contactKey);
+				read = true;
+				if (readOnlyList2.Count > 0 && contactKey.Length > 0)
+				{
+					try
+					{
+						Pretranslator.Shared.Offer(info, contactKey, readOnlyList2);
+					}
+					catch (Exception error)
+					{
+						DiagnosticLog.Error("pretranslate.offer", error);
+					}
+				}
+			}
+			else
+			{
+				lock (_gate)
+				{
+					if (_current != null && _current.Handle == info.Handle)
+					{
+						_current = null;
+					}
+				}
+			}
+		}
+		catch (ElementNotAvailableException)
+		{
+			ResetContainer();
+			return 300;
+		}
+		long elapsedMilliseconds = stopwatch.ElapsedMilliseconds;
+		if (elapsedMilliseconds > 250)
+		{
+			DiagnosticLog.Info("context.background.slow", $"app={info.AppId} ms={elapsedMilliseconds}");
+		}
+		return (int)Math.Clamp(Math.Max(1500L, elapsedMilliseconds * 6), 1500L, 6000L);
+	}
+
+	private void ResetContainer()
+	{
+		_container = null;
+		_containerWindow = IntPtr.Zero;
+		_lastSignature = "";
+	}
+
+	private void Touch(ChatWindowInfo chat)
+	{
+		lock (_gate)
+		{
+			if (_current != null && _current.Handle == chat.Handle)
+			{
+				_current.LastReadUtc = DateTime.UtcNow;
+			}
+		}
+	}
+
+	private void ExpireOld()
+	{
+		DateTime cutoff = DateTime.UtcNow - ConversationTtl;
+		lock (_gate)
+		{
+			_conversations.RemoveAll((ConversationBuffer x) => x.LastReadUtc < cutoff && x.LastUsedUtc < cutoff);
+			if (_current != null && !_conversations.Contains(_current))
+			{
+				_current = null;
+			}
+		}
+	}
+
+	private AutomationElement? EnsureContainer(ChatWindowInfo chat)
+	{
+		if ((object)_container != null && _containerWindow == chat.Handle)
+		{
+			try
+			{
+				Rect boundingRectangle = _container.Current.BoundingRectangle;
+				if (!boundingRectangle.IsEmpty && boundingRectangle.Width > 0.0 && boundingRectangle.Height > 0.0 && Inside(chat.Bounds, boundingRectangle))
+				{
+					return _container;
+				}
+			}
+			catch
+			{
+			}
+		}
+		_container = FindContainer(chat);
+		_containerWindow = chat.Handle;
+		_lastSignature = "";
+		if ((object)_container != null)
+		{
+			DiagnosticLog.Info("context.background.container", "app=" + chat.AppId);
+		}
+		return _container;
+	}
+
+	private static CacheRequest ChildrenRequest()
+	{
+		CacheRequest cacheRequest = new CacheRequest();
+		cacheRequest.TreeScope = TreeScope.Element | TreeScope.Children;
+		cacheRequest.TreeFilter = Automation.ControlViewCondition;
+		cacheRequest.AutomationElementMode = AutomationElementMode.Full;
+		cacheRequest.Add(AutomationElement.BoundingRectangleProperty);
+		cacheRequest.Add(AutomationElement.ControlTypeProperty);
+		cacheRequest.Add(AutomationElement.ProcessIdProperty);
+		cacheRequest.Add(AutomationElement.NameProperty);
+		return cacheRequest;
+	}
+
+	private static CacheRequest SubtreeRequest()
+	{
+		CacheRequest cacheRequest = new CacheRequest();
+		cacheRequest.TreeScope = TreeScope.Subtree;
+		cacheRequest.TreeFilter = Automation.ControlViewCondition;
+		cacheRequest.AutomationElementMode = AutomationElementMode.None;
+		cacheRequest.Add(AutomationElement.BoundingRectangleProperty);
+		cacheRequest.Add(AutomationElement.ControlTypeProperty);
+		cacheRequest.Add(AutomationElement.NameProperty);
+		cacheRequest.Add(AutomationElement.IsPasswordProperty);
+		return cacheRequest;
+	}
+
+	private static AutomationElement? FindContainer(ChatWindowInfo chat)
+	{
+		PixelRect bounds = chat.Bounds;
+		(double, double)[] obj = new(double, double)[4]
+		{
+			(0.68, 0.55),
+			(0.62, 0.38),
+			(0.76, 0.7),
+			(0.58, 0.62)
+		};
+		CacheRequest request = ChildrenRequest();
+		AutomationElement result = null;
+		int num = 0;
+		HashSet<string> hashSet = new HashSet<string>(StringComparer.Ordinal);
+		TreeWalker controlViewWalker = TreeWalker.ControlViewWalker;
+		(double, double)[] array = obj;
+		for (int i = 0; i < array.Length; i++)
+		{
+			(double, double) tuple = array[i];
+			Point pt = new Point((double)bounds.Left + (double)bounds.Width * tuple.Item1, (double)bounds.Top + (double)bounds.Height * tuple.Item2);
+			AutomationElement automationElement;
+			try
+			{
+				automationElement = AutomationElement.FromPoint(pt);
+			}
+			catch
+			{
+				continue;
+			}
+			for (int j = 0; j < 12; j++)
+			{
+				if ((object)automationElement == null)
+				{
+					break;
+				}
+				AutomationElement updatedCache;
+				try
+				{
+					updatedCache = automationElement.GetUpdatedCache(request);
+				}
+				catch
+				{
+					break;
+				}
+				if (!BelongsCached(updatedCache, chat))
+				{
+					break;
+				}
+				Rect rect = CachedRect(updatedCache);
+				string item = $"{rect.Left:0}:{rect.Top:0}:{rect.Width:0}:{rect.Height:0}";
+				if (hashSet.Add(item))
+				{
+					int num2 = ScoreContainer(updatedCache, rect, chat);
+					if (num2 > num)
+					{
+						num = num2;
+						result = automationElement;
+					}
+				}
+				try
+				{
+					automationElement = controlViewWalker.GetParent(automationElement);
+				}
+				catch
+				{
+					break;
+				}
+			}
+			if (num >= 8)
+			{
+				break;
+			}
+		}
+		if (num < 3)
+		{
+			return null;
+		}
+		return result;
+	}
+
+	private static int ScoreContainer(AutomationElement cached, Rect rect, ChatWindowInfo chat)
+	{
+		double num = chat.Bounds.Width;
+		double num2 = chat.Bounds.Height;
+		if (rect.IsEmpty || rect.Width < num * 0.28 || rect.Height < num2 * 0.3)
+		{
+			return 0;
+		}
+		if (rect.Left + rect.Width / 2.0 < (double)chat.Bounds.Left + num * 0.42)
+		{
+			return 0;
+		}
+		AutomationElementCollection cachedChildren;
+		try
+		{
+			cachedChildren = cached.CachedChildren;
+		}
+		catch
+		{
+			return 0;
+		}
+		if (cachedChildren == null || cachedChildren.Count < 3 || cachedChildren.Count > 800)
+		{
+			return 0;
+		}
+		HashSet<int> hashSet = new HashSet<int>();
+		int num3 = 0;
+		foreach (AutomationElement item in cachedChildren)
+		{
+			if (CachedControlType(item) == ControlType.Edit)
+			{
+				num3++;
+				continue;
+			}
+			Rect rect2 = CachedRect(item);
+			if (!rect2.IsEmpty && !(rect2.Height < 8.0) && !(rect2.Width < 16.0) && !(rect2.Left < rect.Left - 4.0) && !(rect2.Right > rect.Right + 4.0))
+			{
+				hashSet.Add((int)Math.Round(rect2.Top / 4.0));
+			}
+		}
+		return Math.Max(0, hashSet.Count - num3 * 4);
+	}
+
+	private static string Signature(AutomationElement container)
+	{
+		AutomationElementCollection cachedChildren = container.GetUpdatedCache(ChildrenRequest()).CachedChildren;
+		StringBuilder stringBuilder = new StringBuilder(cachedChildren.Count * 12);
+		stringBuilder.Append(cachedChildren.Count).Append('|');
+		foreach (AutomationElement item in cachedChildren)
+		{
+			Rect rect = CachedRect(item);
+			string text = CachedName(item);
+			stringBuilder.Append((int)(rect.Top / 4.0)).Append(',').Append((int)(rect.Height / 4.0))
+				.Append(',')
+				.Append(text.Length)
+				.Append(';');
+		}
+		return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stringBuilder.ToString())));
+	}
+
+	private static IReadOnlyList<VisibleMessage> ReadMessages(AutomationElement container, ChatWindowInfo chat, bool adaptiveSpeakers = false)
+	{
+		AutomationElement updatedCache = container.GetUpdatedCache(SubtreeRequest());
+		Rect rect = CachedRect(updatedCache);
+		if (rect.IsEmpty)
+		{
+			return Array.Empty<VisibleMessage>();
+		}
+		PixelRect area = ToPixel(rect);
+		TransLinguaWindows.ChatContextAdapter chatContextAdapter = TransLinguaWindows.ChatContextAdapter.For(chat.AppId);
+		List<VisibleMessage> list = new List<VisibleMessage>();
+		List<PixelRect?> list2 = new List<PixelRect?>();
+		foreach (AutomationElement cachedChild in updatedCache.CachedChildren)
+		{
+			List<string> list3 = new List<string>();
+			Rect union = Rect.Empty;
+			int nodes = 0;
+			Collect(cachedChild, list3, ref union, ref nodes);
+			if (list3.Count == 0)
+			{
+				string text = CachedName(cachedChild);
+				if (text.Length > 0)
+				{
+					list3.Add(text);
+					union = CachedRect(cachedChild);
+				}
+			}
+			if (list3.Count == 0)
+			{
+				continue;
+			}
+			string text2 = TransLinguaWindows.ChatContextAdapter.CleanBubbleText(string.Join("\n", list3));
+			text2 = string.Join("\n", from x in text2.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+				where !StatusLine.IsMatch(x) && !ConversationPolicy.IsDisplayMetadata(x)
+				select x);
+			if (TransLinguaWindows.ChatContextAdapter.IsUsefulContextLine(text2, ""))
+			{
+				text2 = Truncate(text2, 1300);
+				string speaker = (union.IsEmpty ? "unknown" : chatContextAdapter.SpeakerFor(ToPixel(union), area));
+				string text3 = Key(text2);
+				if (list.Count <= 0 || !(list[list.Count - 1].Key == text3))
+				{
+					list.Add(new VisibleMessage(speaker, text2, text3));
+					list2.Add(union.IsEmpty ? ((PixelRect?)null) : new PixelRect?(ToPixel(union)));
+				}
+			}
+		}
+		if (adaptiveSpeakers && list.Count > 0)
+		{
+			string[] array = chatContextAdapter.ClassifyRows(list2, area);
+			for (int num = 0; num < list.Count; num++)
+			{
+				list[num] = list[num]with
+				{
+					Speaker = array[num]
+				};
+			}
+		}
+		return list;
+	}
+
+	private static void Collect(AutomationElement element, List<string> parts, ref Rect union, ref int nodes)
+	{
+		if (++nodes > 400)
+		{
+			return;
+		}
+		ControlType controlType = CachedControlType(element);
+		if (controlType == ControlType.Edit || controlType == ControlType.Button || controlType == ControlType.Image || controlType == ControlType.MenuItem || controlType == ControlType.Menu || controlType == ControlType.ToolTip || controlType == ControlType.ScrollBar || controlType == ControlType.CheckBox || controlType == ControlType.ProgressBar)
+		{
+			return;
+		}
+		try
+		{
+			if ((bool)element.GetCachedPropertyValue(AutomationElement.IsPasswordProperty))
+			{
+				return;
+			}
+		}
+		catch
+		{
+		}
+		AutomationElementCollection automationElementCollection = null;
+		try
+		{
+			automationElementCollection = element.CachedChildren;
+		}
+		catch
+		{
+		}
+		if (controlType == ControlType.Text || controlType == ControlType.Hyperlink || automationElementCollection == null || automationElementCollection.Count == 0)
+		{
+			string text = CachedName(element);
+			if (text.Length > 0 && (parts.Count == 0 || parts[parts.Count - 1] != text))
+			{
+				parts.Add(text);
+				Rect rect = CachedRect(element);
+				if (!rect.IsEmpty)
+				{
+					union = (union.IsEmpty ? rect : Rect.Union(union, rect));
+				}
+			}
+			return;
+		}
+		foreach (AutomationElement item in automationElementCollection)
+		{
+			Collect(item, parts, ref union, ref nodes);
+		}
+	}
+
+	private IReadOnlyList<string> Merge(ChatWindowInfo chat, IReadOnlyList<VisibleMessage> visible, string title, out string contactKey)
+	{
+		lock (_gate)
+		{
+			DateTime utcNow = DateTime.UtcNow;
+			ConversationBuffer conversationBuffer = null;
+			int offset = 0;
+			int num = 0;
+			List<string> list = new List<string>();
+			foreach (ConversationBuffer item2 in from x in _conversations
+				where x.AppId == chat.AppId && (title.Length == 0 || x.Title.Length == 0 || x.Title == title)
+				orderby x == _current descending, x.LastReadUtc descending
+				select x)
+			{
+				var (num2, num3) = Align(item2.Messages, visible);
+				if (num2 > num)
+				{
+					num = num2;
+					offset = num3;
+					conversationBuffer = item2;
+					if (item2 == _current)
+					{
+						break;
+					}
+				}
+			}
+			if (conversationBuffer == null)
+			{
+				conversationBuffer = new ConversationBuffer
+				{
+					AppId = chat.AppId
+				};
+				conversationBuffer.Messages.AddRange(visible.Select((VisibleMessage x) => new TrackedMessage
+				{
+					Speaker = x.Speaker,
+					Text = x.Text,
+					Key = x.Key
+				}));
+				int num4 = visible.Count - 1;
+				while (num4 >= 0 && visible[num4].Speaker == "them" && list.Count < 2)
+				{
+					list.Insert(0, visible[num4].Text);
+					num4--;
+				}
+				_conversations.Insert(0, conversationBuffer);
+				if (_conversations.Count > 8)
+				{
+					ConversationBuffer item = _conversations.OrderBy((ConversationBuffer x) => (!(x.LastReadUtc > x.LastUsedUtc)) ? x.LastUsedUtc : x.LastReadUtc).First();
+					_conversations.Remove(item);
+				}
+			}
+			else
+			{
+				list.AddRange(from x in Apply(conversationBuffer.Messages, visible, offset)
+					where x.Speaker == "them"
+					select x.Text);
+			}
+			if (title.Length > 0 && conversationBuffer.Title != title)
+			{
+				conversationBuffer.Title = title;
+				conversationBuffer.ContactKey = ChatTitle.ContactKey(chat.AppId, title);
+			}
+			if (conversationBuffer.Messages.Count > 120)
+			{
+				conversationBuffer.Messages.RemoveRange(0, conversationBuffer.Messages.Count - 120);
+			}
+			conversationBuffer.Handle = chat.Handle;
+			conversationBuffer.LastReadUtc = utcNow;
+			_current = conversationBuffer;
+			contactKey = conversationBuffer.ContactKey;
+			return list;
+		}
+	}
+
+	private static (int Score, int Offset) Align(List<TrackedMessage> buffer, IReadOnlyList<VisibleMessage> visible)
+	{
+		int count = buffer.Count;
+		int count2 = visible.Count;
+		if (count == 0 || count2 == 0)
+		{
+			return (Score: 0, Offset: 0);
+		}
+		int num = 0;
+		int item = 0;
+		for (int num2 = count - 1; num2 >= -(count2 - 1); num2--)
+		{
+			int num3 = Math.Max(0, -num2);
+			int num4 = Math.Min(count2, count - num2);
+			int num5 = num4 - num3;
+			if (num5 > 0)
+			{
+				int num6 = 0;
+				int num7 = 0;
+				int num8 = 0;
+				int num9 = num5 / 5;
+				bool flag = true;
+				for (int i = num3; i < num4; i++)
+				{
+					if (buffer[i + num2].Key == visible[i].Key)
+					{
+						num6++;
+						num7 += Math.Min(40, visible[i].Key.Length);
+						continue;
+					}
+					num8++;
+					if (num8 > num9)
+					{
+						flag = false;
+						break;
+					}
+				}
+				if (flag && (num6 >= 3 || (num6 >= 1 && num7 >= 24)) && num7 > num)
+				{
+					num = num7;
+					item = num2;
+				}
+			}
+		}
+		return (Score: num, Offset: item);
+	}
+
+	private static List<TrackedMessage> Apply(List<TrackedMessage> buffer, IReadOnlyList<VisibleMessage> visible, int offset)
+	{
+		int count = buffer.Count;
+		List<TrackedMessage> list = new List<TrackedMessage>();
+		List<TrackedMessage> list2 = new List<TrackedMessage>();
+		for (int i = 0; i < visible.Count; i++)
+		{
+			int num = i + offset;
+			VisibleMessage visibleMessage = visible[i];
+			if (num < 0)
+			{
+				list.Add(new TrackedMessage
+				{
+					Speaker = visibleMessage.Speaker,
+					Text = visibleMessage.Text,
+					Key = visibleMessage.Key
+				});
+			}
+			else if (num < count)
+			{
+				TrackedMessage trackedMessage = buffer[num];
+				trackedMessage.Text = visibleMessage.Text;
+				trackedMessage.Key = visibleMessage.Key;
+				if (visibleMessage.Speaker != "unknown")
+				{
+					trackedMessage.Speaker = visibleMessage.Speaker;
+				}
+			}
+			else
+			{
+				TrackedMessage item = new TrackedMessage
+				{
+					Speaker = visibleMessage.Speaker,
+					Text = visibleMessage.Text,
+					Key = visibleMessage.Key
+				};
+				buffer.Add(item);
+				list2.Add(item);
+			}
+		}
+		if (list.Count > 0)
+		{
+			buffer.InsertRange(0, list);
+		}
+		return list2;
+	}
+
+	private string ReadTitle(AutomationElement container, ChatWindowInfo chat)
+	{
+		try
+		{
+			Rect boundingRectangle = container.Current.BoundingRectangle;
+			if (boundingRectangle.IsEmpty || boundingRectangle.Width <= 0.0)
+			{
+				return "";
+			}
+			TreeWalker controlViewWalker = TreeWalker.ControlViewWalker;
+			CacheRequest request = ChildrenRequest();
+			CacheRequest request2 = SubtreeRequest();
+			List<(Rect, string)> list = new List<(Rect, string)>();
+			AutomationElement element = container;
+			for (int i = 0; i < 4; i++)
+			{
+				AutomationElement parent = controlViewWalker.GetParent(element);
+				if ((object)parent == null)
+				{
+					break;
+				}
+				AutomationElement updatedCache = parent.GetUpdatedCache(request);
+				if (!BelongsCached(updatedCache, chat))
+				{
+					break;
+				}
+				foreach (AutomationElement cachedChild in updatedCache.CachedChildren)
+				{
+					Rect rect = CachedRect(cachedChild);
+					if (!rect.IsEmpty && !(rect.Height > 200.0) && InHeaderBand(rect, boundingRectangle))
+					{
+						AddTitleCandidate(cachedChild, list, boundingRectangle);
+						try
+						{
+							int nodes = 0;
+							CollectTitle(cachedChild.GetUpdatedCache(request2), list, boundingRectangle, ref nodes);
+						}
+						catch (ElementNotAvailableException)
+						{
+						}
+					}
+				}
+				if (list.Count > 0)
+				{
+					break;
+				}
+				element = parent;
+			}
+			string text = list.OrderBy(x => x.Item1.Top).ThenBy(x => x.Item1.Left).Select(x => x.Item2).FirstOrDefault() ?? "";
+			if (text.Length > 0 != _lastTitleFound)
+			{
+				_lastTitleFound = text.Length > 0;
+				DiagnosticLog.Info("context.background.title", "app=" + chat.AppId + " found=" + _lastTitleFound.ToString().ToLowerInvariant());
+			}
+			return text;
+		}
+		catch (Exception ex2) when (ex2 is ElementNotAvailableException || ex2 is InvalidOperationException || ex2 is COMException)
+		{
+			return "";
+		}
+	}
+
+	private static bool InHeaderBand(Rect rect, Rect container)
+	{
+		if (rect.Bottom <= container.Top + 8.0 && rect.Top >= container.Top - 150.0 && rect.Right > container.Left)
+		{
+			return rect.Left < container.Right;
+		}
+		return false;
+	}
+
+	private static void AddTitleCandidate(AutomationElement element, List<(Rect Rect, string Name)> candidates, Rect container)
+	{
+		ControlType controlType = CachedControlType(element);
+		if (controlType == ControlType.Text || controlType == ControlType.Hyperlink)
+		{
+			Rect rect = CachedRect(element);
+			string text = ChatTitle.Clean(CachedName(element));
+			if (!rect.IsEmpty && InHeaderBand(rect, container) && ChatTitle.IsLikelyTitle(text))
+			{
+				candidates.Add((rect, text));
+			}
+		}
+	}
+
+	private static void CollectTitle(AutomationElement element, List<(Rect Rect, string Name)> candidates, Rect container, ref int nodes)
+	{
+		foreach (AutomationElement cachedChild in element.CachedChildren)
+		{
+			if (++nodes > 150)
+			{
+				break;
+			}
+			AddTitleCandidate(cachedChild, candidates, container);
+			CollectTitle(cachedChild, candidates, container, ref nodes);
+		}
+	}
+
+	private static bool BelongsCached(AutomationElement cached, ChatWindowInfo chat)
+	{
+		try
+		{
+			uint num = (uint)(int)cached.GetCachedPropertyValue(AutomationElement.ProcessIdProperty);
+			return num == chat.ChatProcessId || num == chat.WindowProcessId;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private static Rect CachedRect(AutomationElement element)
+	{
+		try
+		{
+			if (element.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty) is Rect { IsEmpty: false, Width: >0.0, Height: >0.0 } result)
+			{
+				return result;
+			}
+		}
+		catch
+		{
+		}
+		return Rect.Empty;
+	}
+
+	private static ControlType? CachedControlType(AutomationElement element)
+	{
+		try
+		{
+			return element.GetCachedPropertyValue(AutomationElement.ControlTypeProperty) as ControlType;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	private static string CachedName(AutomationElement element)
+	{
+		try
+		{
+			return ((element.GetCachedPropertyValue(AutomationElement.NameProperty) as string) ?? "").Trim();
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
+	private static bool Inside(PixelRect outer, Rect inner)
+	{
+		double num = inner.Left + inner.Width / 2.0;
+		double num2 = inner.Top + inner.Height / 2.0;
+		if (num >= (double)outer.Left && num <= (double)outer.Right && num2 >= (double)outer.Top)
+		{
+			return num2 <= (double)outer.Bottom;
+		}
+		return false;
+	}
+
+	private static PixelRect ToPixel(Rect rect)
+	{
+		return new PixelRect((int)Math.Floor(rect.Left), (int)Math.Floor(rect.Top), (int)Math.Ceiling(rect.Right), (int)Math.Ceiling(rect.Bottom));
+	}
+
+	private static string Key(string text)
+	{
+		string text2 = Collapse(text).ToLowerInvariant();
+		if (text2.Length <= 200)
+		{
+			return text2;
+		}
+		return text2.Substring(0, 200);
+	}
+
+	private static string Collapse(string? text)
+	{
+		return Spaces.Replace(text ?? "", " ").Trim();
+	}
+
+	private static string Truncate(string text, int max)
+	{
+		if (text.Length <= max)
+		{
+			return text;
+		}
+		int num = max;
+		if (char.IsHighSurrogate(text[num - 1]))
+		{
+			num--;
+		}
+		return text.Substring(0, num) + "…";
+	}
+}
