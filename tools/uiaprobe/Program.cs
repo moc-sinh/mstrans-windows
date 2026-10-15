@@ -62,7 +62,7 @@ static class P
     static void Main(string[] args)
     {
         SetProcessDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2
-        if (args.Length > 0 && args[0] == "wa3") { if (args.Length > 1 && args[1] == "tree") Wa3.Tree(); else if (args.Length > 1 && args[1] == "rows") Wa3.Rows(); else Wa3.Run(); return; }
+        if (args.Length > 0 && args[0] == "wa3") { if (args.Length > 1 && args[1] == "tree") Wa3.Tree(); else if (args.Length > 1 && args[1] == "rows") Wa3.Rows(); else if (args.Length > 1 && args[1] == "sel") Wa3.Sel(args.Length > 2 && args[2] == "test"); else Wa3.Run(); return; }
         if (args.Length > 0 && args[0] == "wa2") { Wa2(); return; }
         var sw = Stopwatch.StartNew();
         IntPtr zalo = IntPtr.Zero;

@@ -16,11 +16,18 @@ internal sealed class WhatsAppWebReader
 {
 	public sealed record Row(string Speaker, string Text);
 
+	public sealed record Selection(string Text, PixelRect Bounds);
+
 	private const int BoundsProperty = 30001, ControlTypeProperty = 30003, NameProperty = 30005, AutomationIdProperty = 30011, AriaRoleProperty = 30101;
 
 	private const int TextPatternId = 10014, ButtonType = 50000, GroupType = 50026, DataItemType = 50029, DocumentType = 50030;
 
 	private const int MaxRowChars = 1300;
+
+	// One past the quick-translate limit, so an over-long selection still gets the "too long" notice.
+	private const int MaxSelectionChars = 4001;
+
+	private readonly object _selectionGate = new object();
 
 	// The screen-reader prefix WhatsApp puts on the first message of a run; the user's own is "Bạn:" / "You:".
 	private static readonly HashSet<string> SelfLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Bạn:", "You:" };
@@ -149,6 +156,71 @@ internal sealed class WhatsAppWebReader
 			list.Add(new Row(speaker, body));
 		}
 		return list;
+	}
+
+	// The user's selection, read through the Document's TextPattern so the clipboard keeps its content (~3 ms
+	// once the pane is cached). Null when nothing usable is selected; the caller then copies with Ctrl+C.
+	public Selection? ReadSelection(ChatWindowInfo chat)
+	{
+		// A read that outlived the caller's timeout must not share the cached elements with the next one.
+		lock (_selectionGate)
+		{
+			for (int attempt = 0; attempt < 2; attempt++)
+			{
+				try
+				{
+					IUIAutomationElement? main = EnsureMain(chat);
+					if (main == null)
+					{
+						return null;
+					}
+					tagRECT pane = main.CurrentBoundingRectangle;
+					if (pane.right <= pane.left)
+					{
+						// A pane replaced on chat switch: find it again once.
+						Reset();
+						continue;
+					}
+					IUIAutomationTextRangeArray ranges = _text!.GetSelection();
+					if (ranges.Length == 0)
+					{
+						return null;
+					}
+					IUIAutomationTextRange range = ranges.GetElement(0);
+					return Selected(range.GetText(MaxSelectionChars) ?? "", range.GetBoundingRectangles() as double[] ?? Array.Empty<double>(), Pixel(pane));
+				}
+				catch (COMException)
+				{
+					Reset();
+				}
+			}
+			return null;
+		}
+	}
+
+	// rects: (left, top, width, height) per visible line. Kept only when every line lies inside the chat pane
+	// (not the chat list). Status icons at either end are dropped; an icon or emoji image inside the text
+	// (U+FFFC, which Ctrl+C would copy as its character) or an off-screen selection gives null.
+	internal static Selection? Selected(string raw, double[] rects, PixelRect pane)
+	{
+		string text = raw.Replace("\r", "").Trim('\uFFFC', ' ', '\n', '\t', '\u00A0');
+		if (text.Length == 0 || text.Contains('\uFFFC') || rects.Length < 4)
+		{
+			return null;
+		}
+		int left = int.MaxValue, top = int.MaxValue, right = int.MinValue, bottom = int.MinValue;
+		for (int i = 0; i + 3 < rects.Length; i += 4)
+		{
+			left = Math.Min(left, (int)rects[i]);
+			top = Math.Min(top, (int)rects[i + 1]);
+			right = Math.Max(right, (int)Math.Ceiling(rects[i] + rects[i + 2]));
+			bottom = Math.Max(bottom, (int)Math.Ceiling(rects[i + 1] + rects[i + 3]));
+		}
+		if (left < pane.Left || top < pane.Top || right > pane.Right || bottom > pane.Bottom)
+		{
+			return null;
+		}
+		return new Selection(text, new PixelRect(left, top, right, bottom));
 	}
 
 	// Row text is "[label]\nmessage lines\nHH:mm\n" followed by status icons (U+FFFC) and markers such as

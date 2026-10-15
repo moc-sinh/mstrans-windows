@@ -185,6 +185,65 @@ static class Wa3
             Console.WriteLine("  subtree nodes=" + n + " textChars=" + chars + " cache ms=" + cacheMs + " types=" + string.Join(",", hist.Select(kv => kv.Key + ":" + kv.Value)));
         }
     }
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
+    // "wa3 sel": the Document's current selection, the same calls as WhatsAppWebReader.ReadSelection.
+    // Reports length, line shape, rect, whether it sits inside aid=main and whether the app would use it
+    // (no U+FFFC left after trimming the ends); never the text. "wa3 sel test" (only while WhatsApp is not in
+    // front, so typing is never disturbed) selects the first line, then the whole of the last message row
+    // through UIA, reads each back, then collapses the selection to a caret. No focus change, no keys.
+    public static void Sel(bool test)
+    {
+        IntPtr wa = IntPtr.Zero, cw = IntPtr.Zero;
+        EnumWindows((h, _) => { if (IsWindowVisible(h) && Proc(h) == "WhatsApp.Root" && Cls(h) == "WinUIDesktopWin32WindowClass") wa = h; return true; }, IntPtr.Zero);
+        if (wa == IntPtr.Zero) { Console.WriteLine("no WhatsApp window"); return; }
+        EnumChildWindows(wa, (h, _) => { if (Cls(h) == "Chrome_WidgetWin_0") cw = h; return true; }, IntPtr.Zero);
+        var uia = new CUIAutomation8();
+        var sw = Stopwatch.StartNew();
+        var doc = uia.ElementFromHandle(cw).FindFirst(TreeScope.TreeScope_Descendants, uia.CreatePropertyCondition(30003, 50030));
+        IUIAutomationElement? main = null; // FindFirst by AutomationId misses it; breadth-first like the reader
+        var q = new Queue<IUIAutomationElement>(); if (doc != null) q.Enqueue(doc);
+        for (int seen = 0; q.Count > 0 && main == null && seen < 400; seen++) { var e = q.Dequeue(); if (S(() => e.CurrentAutomationId) == "main") main = e; for (var c = uia.RawViewWalker.GetFirstChildElement(e); c != null; c = uia.RawViewWalker.GetNextSiblingElement(c)) q.Enqueue(c); }
+        Console.WriteLine("doc=" + (doc != null) + " main=" + (main == null ? "none" : Rc(main)) + " find ms=" + sw.ElapsedMilliseconds);
+        if (doc == null) return;
+        var tp = (IUIAutomationTextPattern)doc.GetCurrentPattern(10014);
+        void Report(string label)
+        {
+            long t = sw.ElapsedMilliseconds;
+            var ranges = tp.GetSelection();
+            if (ranges.Length == 0) { Console.WriteLine(label + ": no range"); return; }
+            var range = ranges.GetElement(0);
+            string txt = range.GetText(4001);
+            object raw = range.GetBoundingRectangles();
+            double[] r = raw as double[] ?? Array.Empty<double>();
+            long ms = sw.ElapsedMilliseconds - t;
+            int l = int.MaxValue, top = int.MaxValue, rt = int.MinValue, b = int.MinValue;
+            for (int i = 0; i + 3 < r.Length; i += 4) { l = Math.Min(l, (int)r[i]); top = Math.Min(top, (int)r[i + 1]); rt = Math.Max(rt, (int)Math.Ceiling(r[i] + r[i + 2])); b = Math.Max(b, (int)Math.Ceiling(r[i + 1] + r[i + 3])); }
+            var m = main?.CurrentBoundingRectangle;
+            bool inMain = m != null && r.Length >= 4 && l >= m.Value.left && top >= m.Value.top && rt <= m.Value.right && b <= m.Value.bottom;
+            string trimmed = txt.Replace("\r", "").Trim('\uFFFC', ' ', '\n', '\t', '\u00A0');
+            bool used = inMain && trimmed.Length > 0 && !trimmed.Contains('\uFFFC');
+            Console.WriteLine(label + ": ranges=" + ranges.Length + " len=" + txt.Length + " trimmed.len=" + trimmed.Length + " rects=" + r.Length / 4 + " (" + (raw?.GetType().Name ?? "null") + ")"
+                + (r.Length >= 4 ? " union=" + l + "," + top + " " + (rt - l) + "x" + (b - top) : "") + " inMain=" + inMain + " appUses=" + used + " surrogatePairs=" + txt.Count(char.IsHighSurrogate) + " ms=" + ms);
+            if (txt.Length > 0) Console.WriteLine("  shape: " + Shape(txt));
+        }
+        Report("current");
+        if (!test || main == null) return;
+        if (GetForegroundWindow() == wa) { Console.WriteLine("WhatsApp is in front: test skipped (it would move the user's caret)"); return; }
+        var rows = main.FindAll(TreeScope.TreeScope_Descendants, uia.CreatePropertyCondition(30003, 50029));
+        if (rows.Length == 0) { Console.WriteLine("no rows"); return; }
+        var row = tp.RangeFromChild(rows.GetElement(rows.Length - 1));
+        var line = row.Clone();
+        line.MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_End, line, TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start);
+        line.ExpandToEnclosingUnit(TextUnit.TextUnit_Line);
+        IntPtr before = GetForegroundWindow();
+        line.Select(); Thread.Sleep(150); Report("test first line");
+        row.Select(); Thread.Sleep(150); Report("test whole row");
+        row.MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_End, row, TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start);
+        row.Select(); Thread.Sleep(150); Report("after collapse");
+        Console.WriteLine("foreground unchanged=" + (GetForegroundWindow() == before));
+    }
+
     // Structure of a row's text without its content: per line a kind and a length.
     static string Shape(string txt)
     {
@@ -200,7 +259,7 @@ static class Wa3
                 : "TEXT:" + l.Length;
             parts.Add(kind);
         }
-        return string.Join(" | ", parts) + " (control chars: " + txt.Count(c => char.IsControl(c) && c != '\n' && c != '\r') + ", U+FFFC=" + txt.Count(c => c == '￼') + ")";
+        return string.Join(" | ", parts) + " (control chars: " + txt.Count(c => char.IsControl(c) && c != '\n' && c != '\r') + ", U+FFFC=" + txt.Count(c => c == '￼') + ", surrogatePairs=" + txt.Count(char.IsHighSurrogate) + ")";
     }
     static string Pat(IUIAutomationElement e, int id) { try { return e.GetCurrentPattern(id) != null ? "Y" : "n"; } catch { return "?"; } }
 

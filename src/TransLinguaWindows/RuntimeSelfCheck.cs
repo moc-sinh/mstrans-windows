@@ -18,7 +18,11 @@ public static class RuntimeSelfCheck
 		string errorType = null;
 		try
 		{
-			checks["version"] = AppIdentity.DisplayVersion == "1.10.1";
+			checks["version"] = AppIdentity.DisplayVersion == "1.10.2";
+			// WhatsApp selection: end icons dropped, bounds are the union of line rects; an inline image, a range
+			// outside the chat pane or an empty one gives null (Ctrl+C fallback).
+			PixelRect pane = new PixelRect(100, 0, 600, 500);
+			checks["whatsapp_selection"] = WhatsAppWebReader.Selected("Hẹn mai\n\uFFFC\n", new double[8] { 120.0, 200.0, 50.0, 20.0, 120.0, 220.0, 80.5, 20.0 }, pane) == new WhatsAppWebReader.Selection("Hẹn mai", new PixelRect(120, 200, 201, 240)) && WhatsAppWebReader.Selected("ok \uFFFC nhé", new double[4] { 120.0, 200.0, 50.0, 20.0 }, pane) == null && WhatsAppWebReader.Selected("ok", new double[4] { 10.0, 200.0, 50.0, 20.0 }, pane) == null && WhatsAppWebReader.Selected("", Array.Empty<double>(), pane) == null;
 			// WhatsApp row text: label and time stripped, a time inside the message kept, rows without a time dropped.
 			checks["whatsapp_rows"] = WhatsAppWebReader.Body("Bạn:\nHẹn 9:30 nhé\nmai gặp\n10:30\n\uFFFC\n\uFFFC", "Bạn:") == "Hẹn 9:30 nhé\nmai gặp" && WhatsAppWebReader.Body("HÔM NAY", "") == "" && WhatsAppWebReader.Body("ok\n9:05 SA\nĐã chỉnh sửa", "") == "ok";
 			// Cache layout: glossary first, the message last; model and store=false unchanged.
@@ -57,7 +61,7 @@ public static class RuntimeSelfCheck
 		{
 			errorType = ex.GetType().Name + "/" + ex.GetBaseException().GetType().Name;
 		}
-		bool flag = errorType == null && checks.Count == 9 && checks.Values.All((bool x) => x);
+		bool flag = errorType == null && checks.Count == 10 && checks.Values.All((bool x) => x);
 		Directory.CreateDirectory(AppDataPaths.RootDirectory);
 		File.WriteAllText(Path.Combine(AppDataPaths.RootDirectory, "self-check.json"), JsonSerializer.Serialize(new
 		{

@@ -57,9 +57,26 @@ Group aid=side ── DataGrid role=grid ── DataItem role=row (danh sách ch
 
 - Tìm `Document` (FindFirst theo ControlType) 16–57 ms; tìm `aid=main` theo bề rộng ~38 nút 20–40 ms; `FindAll` DataItem dưới `main` 4–10 ms.
 - `Document` có **TextPattern**. `RangeFromChild(row).GetText()` trả chữ của một dòng trong 0–2 ms, kể cả dòng đã cuộn khỏi màn hình (WhatsApp chỉ giữ 2 nút cho dòng đó). `GetSelection()` cũng chạy (đọc được vùng bôi đen mà không cần Ctrl+C, chưa dùng).
-- Hình dạng chữ một dòng: `[nhãn "Bạn:" hoặc "Tên:"] | dòng tin… | HH:mm | ￼ (biểu tượng) | "đã chỉnh sửa"…`. Nhãn chỉ có ở tin đầu của một loạt, và là nút `Group` không con, đứng đầu nội dung dòng. Dòng không có giờ là chip ngày / thông báo hệ thống.
+- Hình dạng chữ một dòng: `[nhãn "Bạn:" hoặc "Tên:"] | dòng tin… | HH:mm | FFFC (biểu tượng) | "đã chỉnh sửa"…`. Nhãn chỉ có ở tin đầu của một loạt, và là nút `Group` không con, đứng đầu nội dung dòng. Dòng không có giờ là chip ngày / thông báo hệ thống.
 - Lớp CSS là chuỗi rút gọn kiểu `x1n2onr6`, không có `message-in/out`; người nói lấy theo vị trí bong bóng (con hẹp hơn dòng): tin đến sát trái (lề trái 72 px), tin đi sát phải (lề phải 73 px).
 
 Kết luận: **dùng UIA3 đọc được ngữ cảnh WhatsApp, nhanh hơn Zalo khoảng 100 lần mỗi tin**, không cần OCR. Đã làm trong 1.10.1 (`WhatsAppWebReader.cs`). OCR vùng chat khi bấm dịch chỉ còn là đường dự phòng nếu bản WhatsApp sau đổi cấu trúc.
 
 Chạy thật bản 1.10.1 (dữ liệu thử tách riêng, 45 s, WhatsApp ở trước): lượt đọc đầu 98 ms (9 tin, biết người nói 9/9, có tên chat), các lượt sau 26–42 ms (16 tin, biết người nói 14/16); MSTrans dùng 0,36 s CPU trong 45 s.
+
+## Vùng bôi đen qua UIA3 (`wa3 sel`), 15/10/2026 tối
+
+Công cụ: `tools/uiaprobe wa3 sel` (chỉ đọc) và `wa3 sel test` (chỉ chạy khi WhatsApp không ở trước; tạo vùng chọn bằng `TextRange.Select()`, đọc lại, rồi thu về con trỏ). Chỉ in độ dài, hình dạng dòng và hình chữ nhật.
+
+| Vùng chọn | `GetSelection()` | Hình chữ nhật | Ghi chú |
+|---|---|---|---|
+| Không có | 1 range rỗng, 2 ms | không có hoặc 1×19 (con trỏ) | |
+| Dòng đầu của tin cuối | 3 ký tự, 2 ms | 1 hình, nằm trong `aid=main` | dùng được |
+| Cả dòng tin | 94 ký tự, 4 hình | trong `aid=main` | `TEXT \| TEXT \| FFFC \| TEXT \| TIME \| FFFC \| FFFC`: còn U+FFFC ở giữa |
+| Một dòng trong danh sách chat | 2 ký tự | x nằm trái `aid=main` | ngoài khung chat |
+
+- `GetBoundingRectangles()` trả `double[]` (trái, trên, rộng, cao) cho từng dòng đang hiện; dòng đã cuộn khỏi màn hình không có hình.
+- Biểu tượng trạng thái và ảnh hiện thành U+FFFC. Chat thử không có emoji, nên chưa biết emoji ra U+FFFC hay ký tự thật.
+- Cửa sổ ở trước không đổi trong suốt lần thử.
+
+Kết luận: đọc được vùng bôi đen không cần Ctrl+C. Đã làm trong 1.10.2 (`WhatsAppWebReader.ReadSelection`): còn U+FFFC ở giữa, ngoài `aid=main`, rỗng hoặc không hiện trên màn hình thì quay về Ctrl+C.

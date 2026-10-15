@@ -137,6 +137,9 @@ public partial class MainWindow : Window
 
 	private readonly SemaphoreSlim _smartProbeGate = new SemaphoreSlim(1, 1);
 
+	// Separate from the context tracker's reader, which runs on its own schedule.
+	private readonly WhatsAppWebReader _whatsAppSelection = new WhatsAppWebReader();
+
 	private readonly Func<ChatWindowInfo, string, PixelRect?, (int X, int Y), AppSettings, CancellationToken, string, Task<ChatContextSnapshot>> _captureContext;
 
 	private ChatWindowInfo? _quickChat;
@@ -1082,9 +1085,23 @@ public partial class MainWindow : Window
 		return CaptureTextAsync(chatWindow, CancellationToken.None);
 	}
 
-	private async Task<string?> CaptureTextAsync(nint chatWindow, CancellationToken cancellationToken)
+	private async Task<string?> CaptureTextAsync(nint chatWindow, CancellationToken cancellationToken, Action<PixelRect>? selectionBounds = null)
 	{
 		string captured = null;
+		if (_settings.CaptureMode != "clipboard" && _settings.WhatsAppSelectionEnabled && chatWindow != IntPtr.Zero && ChatWindows.TryGet(chatWindow, out ChatWindowInfo whatsApp) && whatsApp.AppId == "whatsapp")
+		{
+			// Read the selection through UIA3 so the user's clipboard keeps its content; Ctrl+C below is the fallback.
+			Stopwatch timer = Stopwatch.StartNew();
+			Task<WhatsAppWebReader.Selection?> read = Task.Run(() => _whatsAppSelection.ReadSelection(whatsApp));
+			bool done = await Task.WhenAny(read, Task.Delay(500, cancellationToken)) == read;
+			WhatsAppWebReader.Selection? selection = (done && read.IsCompletedSuccessfully) ? read.Result : null;
+			DiagnosticLog.Info("capture.whatsapp.uia", $"result={((selection != null) ? "text" : (!done ? "timeout" : (read.IsFaulted ? read.Exception!.GetBaseException().GetType().Name : "none")))} chars={selection?.Text.Length ?? 0} ms={timer.ElapsedMilliseconds}");
+			if (selection != null)
+			{
+				selectionBounds?.Invoke(selection.Bounds);
+				return selection.Text;
+			}
+		}
 		if (_settings.CaptureMode == "clipboard")
 		{
 			cancellationToken.ThrowIfCancellationRequested();
@@ -1365,7 +1382,13 @@ public partial class MainWindow : Window
 		try
 		{
 			// The copy starts (Ctrl+C is sent synchronously) before the popup is shown, so showing it costs no time.
-			Task<string?> textTask = (surfaceCapture?.Text ?? selection) is string known ? Task.FromResult<string?>(known) : CaptureTextAsync(chat.Handle, cancellation);
+			// WhatsApp reads the selection through UIA3 first; its Ctrl+C fallback lands after the (non-activating) popup.
+			Task<string?> textTask = (surfaceCapture?.Text ?? selection) is string known ? Task.FromResult<string?>(known) : CaptureTextAsync(chat.Handle, cancellation, delegate(PixelRect bounds)
+				{
+					// F1 has no anchor yet: place the popup and locate the message by the selection.
+					_quickAnchor ??= bounds;
+					_quickSourceBounds ??= bounds;
+				});
 			if (fastStart)
 			{
 				QuickWindow.SetState(_quickTarget, "", "Đang lấy nội dung để dịch…", busy: true, canEdit: false, canApply: false, "", showRetry: false, !read);
