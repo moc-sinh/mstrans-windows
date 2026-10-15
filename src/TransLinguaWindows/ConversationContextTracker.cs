@@ -71,7 +71,20 @@ public sealed class ConversationContextTracker : IDisposable
 
 	private static readonly TimeSpan RefreshBudget = TimeSpan.FromMilliseconds(500.0);
 
-	private static readonly TimeSpan FullReadEvery = TimeSpan.FromSeconds(12.0);
+	// With the per-bubble cache a periodic full read only re-confirms what is cached; keep it as a rare safety net.
+	private static readonly TimeSpan FullReadEvery = TimeSpan.FromSeconds(60.0);
+
+	private static readonly TimeSpan IdleAfter = TimeSpan.FromSeconds(10.0);
+
+	private DateTime _lastChangeUtc;
+
+	private int _statPolls;
+
+	private long _statPollMs;
+
+	private int _statFull;
+
+	private DateTime _statSince = DateTime.UtcNow;
 
 	private static readonly Regex StatusLine = new Regex("^(đã xem|đã nhận|đã gửi|đang gửi|seen|delivered|sent|sending|read|typing…?|typing\\.\\.\\.|đang soạn tin.*|is typing.*|hôm nay|hôm qua|today|yesterday|tin nhắn mới|new messages?|\\d+ tin nhắn chưa đọc|\\d+ unread messages?)$", RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -123,6 +136,8 @@ public sealed class ConversationContextTracker : IDisposable
 	private string _titleCache = "";
 
 	private bool _incomplete;
+
+	private string _readStats = "";
 
 	private const int MaxCachedRows = 800;
 
@@ -565,7 +580,12 @@ public sealed class ConversationContextTracker : IDisposable
 		if (foregroundWindow != _lastForeground)
 		{
 			_lastForeground = foregroundWindow;
-			ResetContainer();
+			// Coming back to the same chat window keeps the located container (validated by EnsureContainer);
+			// only a different window needs the 2-5 s search again.
+			if (foregroundWindow != _containerWindow)
+			{
+				ResetContainer();
+			}
 			try
 			{
 				_chatFocused?.Invoke();
@@ -587,14 +607,30 @@ public sealed class ConversationContextTracker : IDisposable
 		}
 		try
 		{
-			AutomationElement children = automationElement.GetUpdatedCache(ChildrenRequest());
-			string text = Signature(children.CachedChildren);
+			// Cheap poll first (rect + runtime id, no live element references); the full children
+			// request is fetched only when something changed. Polling every 1.5 s with the full
+			// request kept MSTrans at ~14 % of a core while idle in Zalo.
+			long pollStart = stopwatch.ElapsedMilliseconds;
+			string text = TailSignature(automationElement);
+			_statPolls++;
+			_statPollMs += stopwatch.ElapsedMilliseconds - pollStart;
+			if (DateTime.UtcNow - _statSince > TimeSpan.FromSeconds(30.0))
+			{
+				DiagnosticLog.Info("context.background.stats", $"app={info.AppId} polls={_statPolls} poll_avg_ms={_statPollMs / Math.Max(1, _statPolls)} full={_statFull}");
+				_statPolls = 0;
+				_statPollMs = 0;
+				_statFull = 0;
+				_statSince = DateTime.UtcNow;
+			}
 			if (!(text != _lastSignature) && !_incomplete && !(DateTime.UtcNow - _lastFullReadUtc >= FullReadEvery) && (!forced || HasBuffer(info)))
 			{
 				Touch(info);
 				read = true;
-				return 1500;
+				return (DateTime.UtcNow - _lastChangeUtc > IdleAfter && UserIdle(IdleAfter)) ? 4000 : 1500;
 			}
+			_lastChangeUtc = DateTime.UtcNow;
+			_statFull++;
+			AutomationElement children = automationElement.GetUpdatedCache(ChildrenRequest());
 			IReadOnlyList<VisibleMessage> readOnlyList = ReadMessages(children, info, appSettings.AdaptiveSpeakerEnabled, out bool newChat);
 			_lastSignature = text;
 			_lastFullReadUtc = DateTime.UtcNow;
@@ -633,13 +669,14 @@ public sealed class ConversationContextTracker : IDisposable
 		}
 		catch (ElementNotAvailableException)
 		{
+			DiagnosticLog.Info("context.background.reset", "app=" + info.AppId + " reason=element_gone ms=" + stopwatch.ElapsedMilliseconds);
 			ResetContainer();
 			return 300;
 		}
 		long elapsedMilliseconds = stopwatch.ElapsedMilliseconds;
 		if (elapsedMilliseconds > 250)
 		{
-			DiagnosticLog.Info("context.background.slow", $"app={info.AppId} ms={elapsedMilliseconds} incomplete={_incomplete.ToString().ToLowerInvariant()}");
+			DiagnosticLog.Info("context.background.slow", $"app={info.AppId} ms={elapsedMilliseconds} incomplete={_incomplete.ToString().ToLowerInvariant()} {_readStats}");
 		}
 		if (_incomplete)
 		{
@@ -689,13 +726,15 @@ public sealed class ConversationContextTracker : IDisposable
 			try
 			{
 				Rect boundingRectangle = _container.Current.BoundingRectangle;
-				if (!boundingRectangle.IsEmpty && boundingRectangle.Width > 0.0 && boundingRectangle.Height > 0.0 && Inside(chat.Bounds, boundingRectangle))
+				if (!boundingRectangle.IsEmpty && boundingRectangle.Width > 0.0 && boundingRectangle.Height > 0.0 && Visible(chat.Bounds, boundingRectangle))
 				{
 					return _container;
 				}
+				DiagnosticLog.Info("context.background.reset", $"app={chat.AppId} reason=bounds rect={(int)boundingRectangle.Left},{(int)boundingRectangle.Top},{(int)boundingRectangle.Width}x{(int)boundingRectangle.Height}");
 			}
-			catch
+			catch (Exception ex)
 			{
+				DiagnosticLog.Info("context.background.reset", "app=" + chat.AppId + " reason=" + ex.GetType().Name);
 			}
 		}
 		_container = FindContainer(chat);
@@ -706,6 +745,58 @@ public sealed class ConversationContextTracker : IDisposable
 			DiagnosticLog.Info("context.background.container", "app=" + chat.AppId);
 		}
 		return _container;
+	}
+
+	// Change detection touches only the container and its last two bubbles (a handful of cross-process
+	// calls, ~50-100 ms on Zalo). Enumerating all bubbles costs ~17 ms each, ~0.7 s per poll.
+	// A new message, a scroll or a chat switch all change the tail; edits higher up are caught by FullReadEvery.
+	private static string TailSignature(AutomationElement container)
+	{
+		CacheRequest request = PollRequest();
+		TreeWalker walker = TreeWalker.ControlViewWalker;
+		StringBuilder builder = new StringBuilder(96);
+		Rect rect = container.Current.BoundingRectangle;
+		builder.Append((int)rect.Top).Append(',').Append((int)rect.Height).Append('|');
+		AutomationElement element = walker.GetLastChild(container, request);
+		for (int i = 0; i < 2 && (object)element != null; i++)
+		{
+			Rect child = CachedRect(element);
+			object id = element.GetCachedPropertyValue(AutomationElement.RuntimeIdProperty);
+			builder.Append((id is int[] array) ? string.Join(".", array) : "?").Append('@').Append(child.IsEmpty ? "e" : $"{(int)child.Top},{(int)child.Height}").Append(';');
+			element = walker.GetPreviousSibling(element, request);
+		}
+		return builder.ToString();
+	}
+
+	private static CacheRequest PollRequest()
+	{
+		CacheRequest cacheRequest = new CacheRequest();
+		cacheRequest.TreeScope = TreeScope.Element;
+		cacheRequest.TreeFilter = Automation.ControlViewCondition;
+		cacheRequest.AutomationElementMode = AutomationElementMode.Full;
+		cacheRequest.Add(AutomationElement.BoundingRectangleProperty);
+		cacheRequest.Add(AutomationElement.RuntimeIdProperty);
+		return cacheRequest;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct LastInputInfo
+	{
+		public uint Size;
+
+		public uint Time;
+	}
+
+	[DllImport("user32.dll")]
+	private static extern bool GetLastInputInfo(ref LastInputInfo info);
+
+	private static bool UserIdle(TimeSpan span)
+	{
+		LastInputInfo info = new LastInputInfo
+		{
+			Size = (uint)Marshal.SizeOf<LastInputInfo>()
+		};
+		return GetLastInputInfo(ref info) && (uint)Environment.TickCount - info.Time > span.TotalMilliseconds;
 	}
 
 	private static CacheRequest ChildrenRequest()
@@ -874,6 +965,12 @@ public sealed class ConversationContextTracker : IDisposable
 		return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stringBuilder.ToString())));
 	}
 
+	// Off-screen bubbles report an empty rectangle (infinite size); give them a fixed height so they still hit the cache.
+	private static double RowHeight(Rect rect)
+	{
+		return rect.IsEmpty ? -1.0 : rect.Height;
+	}
+
 	private static string RowKey(AutomationElement child)
 	{
 		try
@@ -926,16 +1023,21 @@ public sealed class ConversationContextTracker : IDisposable
 		(string Text, Rect Union)?[] rows = new (string, Rect)?[children.Count];
 		int firstRead = children.Count;
 		int freshReads = 0;
+		int heightMisses = 0;
 		for (int i = children.Count - 1; i >= 0; i--)
 		{
 			AutomationElement child = children[i];
 			Rect childRect = CachedRect(child);
 			string rowKey = RowKey(child);
-			if (rowKey.Length > 0 && _rows.TryGetValue(rowKey, out RowRead cached) && Math.Abs(cached.Height - childRect.Height) < 2.0)
+			if (rowKey.Length > 0 && _rows.TryGetValue(rowKey, out RowRead cached) && Math.Abs(cached.Height - RowHeight(childRect)) < 2.0)
 			{
 				rows[i] = (cached.Text, (cached.UnionOffset.IsEmpty || childRect.IsEmpty) ? Rect.Empty : new Rect(childRect.X + cached.UnionOffset.X, childRect.Y + cached.UnionOffset.Y, cached.UnionOffset.Width, cached.UnionOffset.Height));
 				firstRead = i;
 				continue;
+			}
+			if (rowKey.Length > 0 && _rows.ContainsKey(rowKey))
+			{
+				heightMisses++;
 			}
 			if (freshReads > 0 && budget.Elapsed > ReadBudget)
 			{
@@ -965,11 +1067,12 @@ public sealed class ConversationContextTracker : IDisposable
 			string joined = string.Join("\n", parts);
 			if (rowKey.Length > 0)
 			{
-				_rows[rowKey] = new RowRead(joined, (union.IsEmpty || childRect.IsEmpty) ? Rect.Empty : new Rect(union.X - childRect.X, union.Y - childRect.Y, union.Width, union.Height), childRect.Height);
+				_rows[rowKey] = new RowRead(joined, (union.IsEmpty || childRect.IsEmpty) ? Rect.Empty : new Rect(union.X - childRect.X, union.Y - childRect.Y, union.Width, union.Height), RowHeight(childRect));
 			}
 			rows[i] = (joined, union);
 			firstRead = i;
 		}
+		_readStats = $"rows={children.Count} keyed={keys.Count} fresh={freshReads} cached={children.Count - firstRead - freshReads} new_chat={newChat.ToString().ToLowerInvariant()} changed={heightMisses}";
 		List<VisibleMessage> list = new List<VisibleMessage>();
 		List<PixelRect?> list2 = new List<PixelRect?>();
 		for (int i = firstRead; i < children.Count; i++)
@@ -1374,6 +1477,15 @@ public sealed class ConversationContextTracker : IDisposable
 		{
 			return "";
 		}
+	}
+
+	// A scrolled message list is taller than the window and its centre can sit outside it;
+	// keep the cached container while its horizontal centre is inside and it covers a third of the window height.
+	private static bool Visible(PixelRect outer, Rect inner)
+	{
+		double centerX = inner.Left + inner.Width / 2.0;
+		double overlap = Math.Min(inner.Bottom, outer.Bottom) - Math.Max(inner.Top, outer.Top);
+		return centerX >= outer.Left && centerX <= outer.Right && overlap >= outer.Height / 3.0;
 	}
 
 	private static bool Inside(PixelRect outer, Rect inner)
