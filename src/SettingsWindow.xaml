@@ -51,7 +51,7 @@
                   <TextBlock Text="KHUYÊN DÙNG" Foreground="{StaticResource AccentBrush}" FontSize="9.5" FontWeight="SemiBold" />
                 </Border>
               </Grid>
-              <TextBlock Text="Trong transcript: dịch sang ngôn ngữ đọc. Trong ô soạn: dịch sang ngôn ngữ gửi. Nếu không nhận diện chắc chắn, MSTrans quay về cách chọn tin an toàn."
+              <TextBlock Text="Với tin nhận được: dịch sang ngôn ngữ đọc. Trong ô soạn: dịch sang ngôn ngữ gửi. Nếu không nhận diện chắc chắn, MSTrans quay về cách chọn tin an toàn."
                          Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12" />
               <CheckBox x:Name="SmartTranslateCheck" Content="Bật Smart Translate" Margin="0,0,0,10"
                         Checked="SmartEnabledChanged" Unchecked="SmartEnabledChanged" />
@@ -73,14 +73,14 @@
                         LostKeyboardFocus="KeyButton_LostKeyboardFocus" />
               </Grid>
               <CheckBox x:Name="FastReplaceCheck" Content="Tự thay toàn bộ bản nháp khi có thể xác minh an toàn" Margin="0,0,0,5" />
-              <TextBlock Text="Mặc định tắt. Chỉ áp dụng tự động cho toàn bộ draft khi đúng cửa sổ, đúng ô soạn và nội dung chưa đổi. Đoạn bôi đen vẫn cần bấm Thay vào ô chat. Không có thao tác Enter/Send."
+              <TextBlock Text="Mặc định tắt. Chỉ áp dụng tự động cho toàn bộ bản nháp khi đúng cửa sổ, đúng ô soạn và nội dung chưa đổi. Đoạn bôi đen vẫn cần bấm Thay vào ô chat. Không có thao tác Enter/Send."
                          Foreground="{StaticResource MutedBrush}" FontSize="10.5" Margin="22,0,0,0" TextWrapping="Wrap" />
             </StackPanel>
           </Border>
 
           <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17" Margin="0,0,0,12">
             <StackPanel>
-              <TextBlock Text="Popup dịch nhanh" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,5" />
+              <TextBlock Text="Cửa sổ dịch nhanh" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,5" />
               <TextBlock Text="Kết quả nằm sát đoạn đang thao tác, không kích hoạt cửa sổ MSTrans và tự ẩn khi bạn chuyển khỏi chat."
                          Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,0,0,12" />
               <CheckBox x:Name="QuickTranslateCheck" Content="Dịch nhanh ngay trong app chat" Margin="0,0,0,9" Checked="Experience_Changed" Unchecked="Experience_Changed" />
@@ -160,9 +160,9 @@
             </Expander>
           </Border>
 
-          <Border Background="{StaticResource FieldBrush}" CornerRadius="10" Padding="13" Margin="0,0,0,12">
+          <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17" Margin="0,0,0,12">
             <StackPanel>
-              <TextBlock Text="Fallback lấy tin" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,8" />
+              <TextBlock Text="Phím dịch lấy tin từ đâu" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
               <RadioButton x:Name="SelectionCaptureRadio" GroupName="CaptureMode"
                            Content="Đoạn đang bôi đen trong app chat" Margin="0,0,0,7" />
               <RadioButton x:Name="ClipboardCaptureRadio" GroupName="CaptureMode"
@@ -182,7 +182,7 @@
                 <TextBlock Text="Số tin trước tin đang dịch" VerticalAlignment="Center" FontSize="11" />
                 <ComboBox x:Name="ContextMessageLimitCombo" Grid.Column="1" />
               </Grid>
-              <TextBlock Text="Chỉ context đang hiển thị và đủ tin cậy mới đi cùng request; MSTrans không lưu lịch sử chat vào file cài đặt."
+              <TextBlock Text="Chỉ những tin đang hiển thị và đủ tin cậy mới được gửi kèm khi dịch. MSTrans không lưu lịch sử chat vào file cài đặt."
                          Foreground="{StaticResource MutedBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,12" />
               <TextBlock Text="Thuật ngữ cá nhân" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,5" />
               <TextBlock Text="Mỗi dòng: quotation = báo giá. Chỉ ghi một từ/cụm từ nếu muốn giữ nguyên, ví dụ FOB."

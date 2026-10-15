@@ -8,6 +8,17 @@ using TransLinguaWindows;
 // Renders MSTrans surfaces with fake text to PNG for visual review. No API, no settings, no chat access.
 static class Preview
 {
+    static System.Windows.Controls.ScrollViewer? FindScroll(DependencyObject d)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+        {
+            var c = VisualTreeHelper.GetChild(d, i);
+            if (c is System.Windows.Controls.ScrollViewer s && s.ScrollableHeight > 0) return s;
+            var r = FindScroll(c); if (r != null) return r;
+        }
+        return null;
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -42,6 +53,36 @@ static class Preview
         q = Q(); q.SetState("vi", "", "OpenAI API key không đúng hoặc đã hết hiệu lực.", false, false, false, "", showRetry: true, outgoing: false); q.ShowSettingsAction(); Shot(q, "popup-4-error-key");
         q = Q(); q.SetState("vi", "", "Không kết nối được. Kiểm tra Internet rồi bấm Thử lại.", false, false, false, "15 tin ngữ cảnh · tin cậy cao", showRetry: true, outgoing: false); Shot(q, "popup-6-error-network");
         q = Q(); q.SetState("vi", vi, "Đã sao chép · Ctrl+V để dán", false, true, false, "15 tin ngữ cảnh · tin cậy cao", false, false); q.SetNote("Số trong bản dịch khác bản gốc: 12,5 → 12.5", true); Shot(q, "popup-5-number-warning");
+        void ShotWindow(Window w, string name)
+        {
+            w.Left = -32000; w.Top = -32000; w.ShowActivated = false; if (!w.IsVisible) w.Show(); w.UpdateLayout();
+            var root = (FrameworkElement)w.Content;
+            double width = w.ActualWidth - 16, height = w.ActualHeight - 39;
+            var bmp = new RenderTargetBitmap((int)Math.Ceiling(width * 1.5), (int)Math.Ceiling(height * 1.5), 144, 144, PixelFormats.Pbgra32);
+            var bg = new DrawingVisual();
+            using (var dc = bg.RenderOpen()) dc.DrawRectangle((Brush)Application.Current.FindResource("PageBrush"), null, new Rect(0, 0, width, height));
+            bmp.Render(bg); bmp.Render(root);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp));
+            using (var fs = File.Create(Path.Combine(outDir, name + ".png"))) enc.Save(fs);
+            Console.WriteLine("saved " + name + " " + width + "x" + height);
+        }
+        void ClickButton(DependencyObject d, string text)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is System.Windows.Controls.Button b && (b.Content?.ToString() ?? "").Contains(text)) { b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); return; }
+                ClickButton(c, text);
+            }
+        }
+        var settings = new AppSettings();
+        var sw = new SettingsWindow(settings, (a, b, c, d) => null);
+        ShotWindow(sw, "settings-0-connection");
+        ClickButton(sw, "Trải nghiệm"); sw.UpdateLayout();
+        ShotWindow(sw, "settings-1");
+        var sv = FindScroll(sw);
+        if (sv != null) { for (int i = 2; i <= 5; i++) { sv.ScrollToVerticalOffset((i - 1) * sv.ViewportHeight * 0.9); sw.UpdateLayout(); ShotWindow(sw, "settings-" + i); } }
+        sw.Close();
         app.Shutdown();
     }
 }

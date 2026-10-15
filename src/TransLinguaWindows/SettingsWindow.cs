@@ -118,10 +118,7 @@ public partial class SettingsWindow : Window
 	{
 		try
 		{
-			StackPanel stackPanel = new StackPanel
-			{
-				Margin = new Thickness(0.0, 16.0, 0.0, 6.0)
-			};
+			StackPanel stackPanel = new StackPanel();
 			stackPanel.Children.Add(new TextBlock
 			{
 				Text = "Tối ưu & chi phí",
@@ -132,9 +129,9 @@ public partial class SettingsWindow : Window
 			_costSummary = new TextBlock
 			{
 				TextWrapping = TextWrapping.Wrap,
-				FontSize = 11.5,
-				Opacity = 0.8,
-				Margin = new Thickness(0.0, 0.0, 0.0, 6.0)
+				FontSize = 11.0,
+				Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush"),
+				Margin = new Thickness(0.0, 0.0, 0.0, 8.0)
 			};
 			stackPanel.Children.Add(_costSummary);
 			foreach (OptimizationOptions.Option option in OptimizationOptions.All)
@@ -149,7 +146,7 @@ public partial class SettingsWindow : Window
 				{
 					Text = option.Cost,
 					FontSize = 11.0,
-					Opacity = 0.7,
+					Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush"),
 					TextWrapping = TextWrapping.Wrap
 				});
 				CheckBox box = new CheckBox
@@ -169,7 +166,14 @@ public partial class SettingsWindow : Window
 				stackPanel.Children.Add(box);
 				_optionBoxes.Add((box, option));
 			}
-			ShortcutPanel.Children.Add(stackPanel);
+			ShortcutPanel.Children.Add(new Border
+			{
+				Background = (System.Windows.Media.Brush)FindResource("CardBrush"),
+				CornerRadius = new CornerRadius(12.0),
+				Padding = new Thickness(17.0),
+				Margin = new Thickness(0.0, 0.0, 0.0, 12.0),
+				Child = stackPanel
+			});
 			RefreshCostSummary();
 		}
 		catch (Exception error)
@@ -311,6 +315,9 @@ public partial class SettingsWindow : Window
 			bool isEnabled = flag;
 			selectionButtonCheck.IsEnabled = isEnabled;
 			FastReplaceCheck.IsEnabled = valueOrDefault && SmartTranslateCheck.IsChecked == true;
+			QuickReadTargetCombo.IsEnabled = valueOrDefault;
+			QuickWriteTargetCombo.IsEnabled = valueOrDefault;
+			CompactModeCheck.IsEnabled = valueOrDefault;
 			Grid conversationKeyRow = ConversationKeyRow;
 			flag = (ConversationModifiersPanel.IsEnabled = ConversationEnabledCheck.IsChecked == true);
 			isEnabled = flag;
