@@ -84,7 +84,7 @@ Dùng thật (log sản xuất, WhatsApp, API thật): đọc vùng bôi đen 42
 
 ## Chưa làm / chưa kiểm
 
-- Đã dịch thật 1 lần với 1.10.2 trên WhatsApp (tin gửi đi, qua F3). Chưa dịch thật trên Zalo với 1.10.x; chưa bấm chip đến lúc ra bản dịch; chưa xem tận mắt popup hiện sớm; chưa đo `ai.usage` thật.
+- Đã dịch thật 1 lần với 1.10.2 trên WhatsApp (tin gửi đi). Chưa dịch thật trên Zalo với 1.10.x; chưa bấm chip đến lúc ra bản dịch; chưa xem tận mắt popup hiện sớm; chưa đo `ai.usage` thật.
 - WhatsApp: đã có ngữ cảnh (1.10.1) và lấy vùng bôi đen (1.10.2) bằng UIA3. Chưa đo CPU của WhatsApp khi bật accessibility.
 - 1.10.2: chưa bôi đen bằng chuột rồi bấm F1/chip trong app thật (cần API key và đưa WhatsApp lên trước). Chưa biết emoji trong tin hiện ra là U+FFFC hay ký tự thật qua UIA (chat thử không có emoji). Nếu là U+FFFC, tin có emoji sẽ đi đường Ctrl+C.
 - `tests/ctx` chưa cập nhật cho mã 1.9.9; chưa có test tự động cho chip cử chỉ và bộ nhớ theo bong bóng (đã kiểm bằng chạy thật).
