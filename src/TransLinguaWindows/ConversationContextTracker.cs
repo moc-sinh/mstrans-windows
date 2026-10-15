@@ -111,6 +111,23 @@ public sealed class ConversationContextTracker : IDisposable
 
 	private bool _lastTitleFound;
 
+	// Incremental reading (1.10): Chromium UIA costs ~17 ms per node on Zalo, so re-reading the whole
+	// message list (hundreds of nodes) took 10-30 s per pass. Each bubble's text is read once and kept
+	// by its UIA runtime id; a pass only reads bubbles that are new or changed height.
+	private sealed record RowRead(string Text, Rect UnionOffset, double Height);
+
+	private readonly Dictionary<string, RowRead> _rows = new Dictionary<string, RowRead>(StringComparer.Ordinal);
+
+	private HashSet<string> _lastRowKeys = new HashSet<string>(StringComparer.Ordinal);
+
+	private string _titleCache = "";
+
+	private bool _incomplete;
+
+	private const int MaxCachedRows = 800;
+
+	private static readonly TimeSpan ReadBudget = TimeSpan.FromMilliseconds(2500.0);
+
 	public static ConversationContextTracker Shared { get; } = new ConversationContextTracker();
 
 	public bool IsRunning
@@ -570,19 +587,24 @@ public sealed class ConversationContextTracker : IDisposable
 		}
 		try
 		{
-			string text = Signature(automationElement);
-			if (!(text != _lastSignature) && !(DateTime.UtcNow - _lastFullReadUtc >= FullReadEvery) && (!forced || HasBuffer(info)))
+			AutomationElement children = automationElement.GetUpdatedCache(ChildrenRequest());
+			string text = Signature(children.CachedChildren);
+			if (!(text != _lastSignature) && !_incomplete && !(DateTime.UtcNow - _lastFullReadUtc >= FullReadEvery) && (!forced || HasBuffer(info)))
 			{
 				Touch(info);
 				read = true;
 				return 1500;
 			}
-			IReadOnlyList<VisibleMessage> readOnlyList = ReadMessages(automationElement, info, appSettings.AdaptiveSpeakerEnabled);
+			IReadOnlyList<VisibleMessage> readOnlyList = ReadMessages(children, info, appSettings.AdaptiveSpeakerEnabled, out bool newChat);
 			_lastSignature = text;
 			_lastFullReadUtc = DateTime.UtcNow;
 			if (readOnlyList.Count > 0)
 			{
-				string title = ReadTitle(automationElement, info);
+				if (newChat || _titleCache.Length == 0)
+				{
+					_titleCache = ReadTitle(automationElement, info);
+				}
+				string title = _titleCache;
 				string contactKey;
 				IReadOnlyList<string> readOnlyList2 = Merge(info, readOnlyList, title, out contactKey);
 				read = true;
@@ -617,9 +639,13 @@ public sealed class ConversationContextTracker : IDisposable
 		long elapsedMilliseconds = stopwatch.ElapsedMilliseconds;
 		if (elapsedMilliseconds > 250)
 		{
-			DiagnosticLog.Info("context.background.slow", $"app={info.AppId} ms={elapsedMilliseconds}");
+			DiagnosticLog.Info("context.background.slow", $"app={info.AppId} ms={elapsedMilliseconds} incomplete={_incomplete.ToString().ToLowerInvariant()}");
 		}
-		return (int)Math.Clamp(Math.Max(1500L, elapsedMilliseconds * 6), 1500L, 6000L);
+		if (_incomplete)
+		{
+			return 200;
+		}
+		return (int)Math.Clamp(Math.Max(1500L, elapsedMilliseconds * 3), 1500L, 6000L);
 	}
 
 	private void ResetContainer()
@@ -627,6 +653,9 @@ public sealed class ConversationContextTracker : IDisposable
 		_container = null;
 		_containerWindow = IntPtr.Zero;
 		_lastSignature = "";
+		_lastRowKeys.Clear();
+		_titleCache = "";
+		_incomplete = false;
 	}
 
 	private void Touch(ChatWindowInfo chat)
@@ -689,6 +718,7 @@ public sealed class ConversationContextTracker : IDisposable
 		cacheRequest.Add(AutomationElement.ControlTypeProperty);
 		cacheRequest.Add(AutomationElement.ProcessIdProperty);
 		cacheRequest.Add(AutomationElement.NameProperty);
+		cacheRequest.Add(AutomationElement.RuntimeIdProperty);
 		return cacheRequest;
 	}
 
@@ -828,9 +858,8 @@ public sealed class ConversationContextTracker : IDisposable
 		return Math.Max(0, hashSet.Count - num3 * 4);
 	}
 
-	private static string Signature(AutomationElement container)
+	private static string Signature(AutomationElementCollection cachedChildren)
 	{
-		AutomationElementCollection cachedChildren = container.GetUpdatedCache(ChildrenRequest()).CachedChildren;
 		StringBuilder stringBuilder = new StringBuilder(cachedChildren.Count * 12);
 		stringBuilder.Append(cachedChildren.Count).Append('|');
 		foreach (AutomationElement item in cachedChildren)
@@ -845,38 +874,112 @@ public sealed class ConversationContextTracker : IDisposable
 		return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stringBuilder.ToString())));
 	}
 
-	private static IReadOnlyList<VisibleMessage> ReadMessages(AutomationElement container, ChatWindowInfo chat, bool adaptiveSpeakers = false)
+	private static string RowKey(AutomationElement child)
 	{
-		AutomationElement updatedCache = container.GetUpdatedCache(SubtreeRequest());
-		Rect rect = CachedRect(updatedCache);
+		try
+		{
+			if (child.GetCachedPropertyValue(AutomationElement.RuntimeIdProperty) is int[] array && array.Length != 0)
+			{
+				return string.Join(".", array);
+			}
+		}
+		catch
+		{
+		}
+		return "";
+	}
+
+	private IReadOnlyList<VisibleMessage> ReadMessages(AutomationElement updated, ChatWindowInfo chat, bool adaptiveSpeakers, out bool newChat)
+	{
+		newChat = false;
+		_incomplete = false;
+		Rect rect = CachedRect(updated);
 		if (rect.IsEmpty)
 		{
 			return Array.Empty<VisibleMessage>();
 		}
 		PixelRect area = ToPixel(rect);
 		TransLinguaWindows.ChatContextAdapter chatContextAdapter = TransLinguaWindows.ChatContextAdapter.For(chat.AppId);
-		List<VisibleMessage> list = new List<VisibleMessage>();
-		List<PixelRect?> list2 = new List<PixelRect?>();
-		foreach (AutomationElement cachedChild in updatedCache.CachedChildren)
+		List<AutomationElement> children = new List<AutomationElement>();
+		foreach (AutomationElement cachedChild in updated.CachedChildren)
 		{
-			List<string> list3 = new List<string>();
+			children.Add(cachedChild);
+		}
+		HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
+		foreach (AutomationElement child in children)
+		{
+			string rowKey = RowKey(child);
+			if (rowKey.Length > 0)
+			{
+				keys.Add(rowKey);
+			}
+		}
+		newChat = _lastRowKeys.Count == 0 || !keys.Overlaps(_lastRowKeys);
+		_lastRowKeys = keys;
+		if (_rows.Count > MaxCachedRows)
+		{
+			_rows.Clear();
+		}
+		// Newest bubbles are at the bottom: read upward, stop at the time budget and keep only the
+		// contiguous newest part so Align/Merge still see an unbroken run of messages.
+		Stopwatch budget = Stopwatch.StartNew();
+		(string Text, Rect Union)?[] rows = new (string, Rect)?[children.Count];
+		int firstRead = children.Count;
+		int freshReads = 0;
+		for (int i = children.Count - 1; i >= 0; i--)
+		{
+			AutomationElement child = children[i];
+			Rect childRect = CachedRect(child);
+			string rowKey = RowKey(child);
+			if (rowKey.Length > 0 && _rows.TryGetValue(rowKey, out RowRead cached) && Math.Abs(cached.Height - childRect.Height) < 2.0)
+			{
+				rows[i] = (cached.Text, (cached.UnionOffset.IsEmpty || childRect.IsEmpty) ? Rect.Empty : new Rect(childRect.X + cached.UnionOffset.X, childRect.Y + cached.UnionOffset.Y, cached.UnionOffset.Width, cached.UnionOffset.Height));
+				firstRead = i;
+				continue;
+			}
+			if (freshReads > 0 && budget.Elapsed > ReadBudget)
+			{
+				_incomplete = true;
+				break;
+			}
+			List<string> parts = new List<string>();
 			Rect union = Rect.Empty;
 			int nodes = 0;
-			Collect(cachedChild, list3, ref union, ref nodes);
-			if (list3.Count == 0)
+			try
 			{
-				string text = CachedName(cachedChild);
-				if (text.Length > 0)
+				Collect(child.GetUpdatedCache(SubtreeRequest()), parts, ref union, ref nodes);
+			}
+			catch (ElementNotAvailableException)
+			{
+			}
+			freshReads++;
+			if (parts.Count == 0)
+			{
+				string name = CachedName(child);
+				if (name.Length > 0)
 				{
-					list3.Add(text);
-					union = CachedRect(cachedChild);
+					parts.Add(name);
+					union = childRect;
 				}
 			}
-			if (list3.Count == 0)
+			string joined = string.Join("\n", parts);
+			if (rowKey.Length > 0)
+			{
+				_rows[rowKey] = new RowRead(joined, (union.IsEmpty || childRect.IsEmpty) ? Rect.Empty : new Rect(union.X - childRect.X, union.Y - childRect.Y, union.Width, union.Height), childRect.Height);
+			}
+			rows[i] = (joined, union);
+			firstRead = i;
+		}
+		List<VisibleMessage> list = new List<VisibleMessage>();
+		List<PixelRect?> list2 = new List<PixelRect?>();
+		for (int i = firstRead; i < children.Count; i++)
+		{
+			if (!rows[i].HasValue || rows[i].Value.Text.Length == 0)
 			{
 				continue;
 			}
-			string text2 = TransLinguaWindows.ChatContextAdapter.CleanBubbleText(string.Join("\n", list3));
+			Rect union = rows[i].Value.Union;
+			string text2 = TransLinguaWindows.ChatContextAdapter.CleanBubbleText(rows[i].Value.Text);
 			text2 = string.Join("\n", from x in text2.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
 				where !StatusLine.IsMatch(x) && !ConversationPolicy.IsDisplayMetadata(x)
 				select x);
@@ -897,7 +1000,7 @@ public sealed class ConversationContextTracker : IDisposable
 			string[] array = chatContextAdapter.ClassifyRows(list2, area);
 			for (int num = 0; num < list.Count; num++)
 			{
-				list[num] = list[num]with
+				list[num] = list[num] with
 				{
 					Speaker = array[num]
 				};

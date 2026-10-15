@@ -19,6 +19,8 @@ public sealed class SelectionTranslateWindow : PassiveWindow
 
 	private Action<ChatTextCapture>? _action;
 
+	private Action? _gestureAction;
+
 	public SelectionTranslateWindow(Action<ChatTextCapture> translate)
 	{
 		_action = translate;
@@ -45,6 +47,7 @@ public sealed class SelectionTranslateWindow : PassiveWindow
 	public void SetSelection(ChatTextCapture selection, AppSettings settings)
 	{
 		_selection = selection;
+		_gestureAction = null;
 		string name = LanguageCatalog.Find(selection.IsOutgoing ? settings.WriteTarget : settings.ReadTarget).Name;
 		_translate.Content = new TextBlock
 		{
@@ -60,10 +63,43 @@ public sealed class SelectionTranslateWindow : PassiveWindow
 
 	private void Click()
 	{
-		if ((object)_selection != null)
+		if (_gestureAction != null)
+		{
+			_gestureAction();
+		}
+		else if ((object)_selection != null)
 		{
 			_action?.Invoke(_selection);
 		}
+	}
+
+	// Gesture mode: the app chat exposes no selection over UI Automation (Zalo, WhatsApp),
+	// so the chip only knows where the mouse selected; the text is taken with Ctrl+C on click.
+	public void SetGesture(AppSettings settings, bool outgoing, Action onClick)
+	{
+		_selection = null;
+		_gestureAction = onClick;
+		string name = LanguageCatalog.Find(outgoing ? settings.WriteTarget : settings.ReadTarget).Name;
+		_translate.Content = new TextBlock
+		{
+			Text = "Dịch → " + name,
+			TextWrapping = TextWrapping.NoWrap,
+			TextTrimming = TextTrimming.CharacterEllipsis,
+			MaxWidth = 126.0
+		};
+		string key = settings.SmartTranslateEnabled ? settings.SmartShortcut.Display : (outgoing ? settings.WriteShortcut.Display : settings.ReadShortcut.Display);
+		_translate.ToolTip = "Dịch đoạn vừa bôi đen sang " + name + " · phím " + key;
+		AutomationProperties.SetHelpText(_translate, _translate.ToolTip?.ToString() ?? "");
+	}
+
+	public void ShowAt(ChatWindowInfo chat, PixelRect anchor)
+	{
+		if (!base.IsVisible)
+		{
+			Show();
+		}
+		PixelRect rect = CompanionPlacement.NearAnchor(chat, anchor, base.Width, base.Height);
+		ChatWindows.Place(new WindowInteropHelper(this).Handle, rect);
 	}
 
 	public void ShowAt(ChatTextCapture selected)

@@ -866,6 +866,10 @@ public partial class MainWindow : Window
 		}, delegate(ChatTextCapture selection)
 		{
 			TranslateQuickAsync(selection.Chat, !selection.IsOutgoing, selection.Text, selection.Bounds, selection);
+		}, delegate(ChatWindowInfo chat, PixelRect anchor, bool outgoing)
+		{
+			// No text yet: TranslateQuickAsync copies the selection with Ctrl+C, exactly like the read hotkey.
+			TranslateQuickAsync(chat, !outgoing, null, anchor);
 		});
 		ConversationContextTracker.Shared.Start(() => _settings, () => !_automationPaused && !_exiting && !_settingsOpen, delegate
 		{
