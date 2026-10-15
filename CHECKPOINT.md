@@ -21,7 +21,7 @@
 4. **Popup** (`QuickResultWindow.cs`): lỗi và thông báo hiện ở cỡ chữ đọc; lỗi cấu hình hiện nút "Mở cài đặt" (`MainWindow.NeedsSettings`).
 5. **Cài đặt:** thẻ đồng bộ, bỏ thuật ngữ kỹ thuật, mục con phụ thuộc "Dịch nhanh". **Khay:** "Cài đặt…", đường kẻ trước "Thoát".
 
-## 1.10.1 (chưa commit lúc viết)
+## 1.10.1 (commit 5cfe597)
 
 Ba thay đổi, mỗi cái một công tắc trong `AppSettings` + `OptimizationOptions` (mục "Tối ưu & chi phí", không ở khay), mặc định bật:
 
