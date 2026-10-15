@@ -496,7 +496,7 @@ public partial class MainWindow : Window
 		{
 			base.Dispatcher.Invoke(ShowWindowManually);
 		});
-		contextMenuStrip.Items.Add("Cài đặt Smart Translate / phím tắt", null, delegate
+		contextMenuStrip.Items.Add("Cài đặt…", null, delegate
 		{
 			base.Dispatcher.Invoke(delegate
 			{
@@ -590,6 +590,7 @@ public partial class MainWindow : Window
 		toolStripMenuItem3.DropDownItems.Add(new ToolStripSeparator());
 		toolStripMenuItem3.DropDownItems.Add(pretranslate);
 		contextMenuStrip.Items.Insert(5, toolStripMenuItem3);
+		contextMenuStrip.Items.Insert(contextMenuStrip.Items.Count - 1, new ToolStripSeparator());
 		contextMenuStrip.Opening += delegate
 		{
 			foreach (var item3 in optionItems)
