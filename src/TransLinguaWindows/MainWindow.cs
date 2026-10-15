@@ -233,7 +233,13 @@ public partial class MainWindow : Window
 					_quickCancellation?.Cancel();
 				}, DismissQuick)
 				{
-					CheckMeaning = CheckQuickMeaning
+					CheckMeaning = CheckQuickMeaning,
+					OpenSettings = delegate
+					{
+						DismissQuick();
+						ShowWindowManually();
+						OpenSettings();
+					}
 				};
 				QuickResultWindow quickResultWindow2 = obj;
 				_quickWindow = obj;
@@ -1540,6 +1546,10 @@ public partial class MainWindow : Window
 		{
 			DiagnosticLog.Error("quick.failed", ex2, "app=" + chat.AppId + " direction=" + quickDirection);
 			QuickWindow.SetState(_quickTarget, "", (ex2 is HttpRequestException) ? "Không kết nối được. Kiểm tra Internet rồi bấm Thử lại." : ex2.Message, busy: false, canEdit: false, canApply: false, _quickContextLabel, showRetry: true, !read);
+			if (NeedsSettings(ex2))
+			{
+				QuickWindow.ShowSettingsAction();
+			}
 			if (_quickDesktop.Foreground == chat.Handle && _quickDesktop.IsCurrent(chat))
 			{
 				QuickWindow.ShowAt(chat, _quickCursor, _quickAnchor);
@@ -2204,6 +2214,17 @@ public partial class MainWindow : Window
 	private void Settings_Click(object sender, RoutedEventArgs e)
 	{
 		OpenSettings();
+	}
+
+	// Errors that only a settings change can fix (key, quota, gateway, model access): offer Settings instead of Retry.
+	private static bool NeedsSettings(Exception error)
+	{
+		if (error is not InvalidOperationException)
+		{
+			return false;
+		}
+		string message = error.Message;
+		return message.Contains("API key", StringComparison.OrdinalIgnoreCase) || message.Contains("Cài đặt", StringComparison.Ordinal) || message.Contains("hạn mức", StringComparison.Ordinal) || message.Contains("quyền", StringComparison.Ordinal);
 	}
 
 	private void OpenSettings()

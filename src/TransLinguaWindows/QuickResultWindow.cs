@@ -57,6 +57,19 @@ public sealed class QuickResultWindow : PassiveWindow
 
 	private Button? _check;
 
+	// When there is no translation (error, nothing selected, cancelled) the explanation is the content,
+	// so it is shown at reading size instead of the small muted status line.
+	private readonly TextBlock _message = new TextBlock
+	{
+		FontSize = 13.5,
+		LineHeight = 20.0,
+		TextWrapping = TextWrapping.Wrap,
+		Margin = new Thickness(0.0, 10.0, 0.0, 10.0),
+		Visibility = Visibility.Collapsed
+	};
+
+	private readonly Button _settings;
+
 	private readonly TextBlock _status = new TextBlock
 	{
 		FontSize = 10.5,
@@ -81,6 +94,8 @@ public sealed class QuickResultWindow : PassiveWindow
 	private readonly WrapPanel _actions;
 
 	public Action? CheckMeaning { get; set; }
+
+	public Action? OpenSettings { get; set; }
 
 	public QuickResultWindow(Action copy, Action apply, Action edit, Action retry, Action cancel, Action dismiss)
 	{
@@ -188,6 +203,9 @@ public sealed class QuickResultWindow : PassiveWindow
 		};
 		Grid.SetRow(_scroll, 2);
 		grid.Children.Add(_scroll);
+		_message.Foreground = (Brush)FindResource("InkBrush");
+		Grid.SetRow(_message, 2);
+		grid.Children.Add(_message);
 		_actions = new WrapPanel
 		{
 			Orientation = Orientation.Horizontal,
@@ -202,8 +220,14 @@ public sealed class QuickResultWindow : PassiveWindow
 			CheckMeaning?.Invoke();
 		});
 		_check.Visibility = Visibility.Collapsed;
+		_settings = MakeButton("Mở cài đặt", delegate
+		{
+			OpenSettings?.Invoke();
+		}, accent: true);
+		_settings.Visibility = Visibility.Collapsed;
+		AutomationProperties.SetName(_settings, "Mở cài đặt MSTrans để sửa kết nối AI");
 		_check.ToolTip = "Dịch ngược bản dịch và báo chỗ lệch số, ngày, giá, cam kết (gọi AI 1 lần).";
-		Button[] array = new Button[5] { _apply, _copy, _check, _retry, _cancel };
+		Button[] array = new Button[6] { _apply, _copy, _check, _settings, _retry, _cancel };
 		foreach (Button button2 in array)
 		{
 			button2.Margin = new Thickness(0.0, 0.0, 8.0, 0.0);
@@ -247,7 +271,12 @@ public sealed class QuickResultWindow : PassiveWindow
 		_meta.Text = contextLabel;
 		_meta.Visibility = (string.IsNullOrWhiteSpace(contextLabel) ? Visibility.Collapsed : Visibility.Visible);
 		_text.Text = text;
-		_status.Text = status;
+		bool notice = !busy && string.IsNullOrWhiteSpace(text) && !string.IsNullOrWhiteSpace(status);
+		_message.Text = notice ? status : "";
+		_message.Visibility = notice ? Visibility.Visible : Visibility.Collapsed;
+		_status.Text = notice ? "" : status;
+		_status.Visibility = string.IsNullOrWhiteSpace(_status.Text) ? Visibility.Collapsed : Visibility.Visible;
+		_settings.Visibility = Visibility.Collapsed;
 		_note.Text = "";
 		_note.Visibility = Visibility.Collapsed;
 		if (_check != null)
@@ -272,7 +301,9 @@ public sealed class QuickResultWindow : PassiveWindow
 	public void SetPartial(string text, string status)
 	{
 		_text.Text = text;
+		_message.Visibility = Visibility.Collapsed;
 		_status.Text = status;
+		_status.Visibility = string.IsNullOrWhiteSpace(status) ? Visibility.Collapsed : Visibility.Visible;
 		bool flag = !string.IsNullOrWhiteSpace(text);
 		_scroll.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
 		if (flag)
@@ -313,12 +344,21 @@ public sealed class QuickResultWindow : PassiveWindow
 	public void SetStatus(string status)
 	{
 		_status.Text = status;
+		_status.Visibility = string.IsNullOrWhiteSpace(status) ? Visibility.Collapsed : Visibility.Visible;
 		if (CopiedStatus(status) && _copy.Visibility == Visibility.Visible)
 		{
 			_copy.Visibility = Visibility.Collapsed;
 			UpdateActions();
 			Relayout(growOnly: false);
 		}
+	}
+
+	public void ShowSettingsAction()
+	{
+		_settings.Visibility = Visibility.Visible;
+		_retry.Visibility = Visibility.Collapsed;
+		UpdateActions();
+		Relayout(growOnly: false);
 	}
 
 	private void UpdateActions()
