@@ -139,6 +139,8 @@ public sealed class ConversationContextTracker : IDisposable
 
 	private string _readStats = "";
 
+	private readonly WhatsAppWebReader _whatsApp = new WhatsAppWebReader();
+
 	private const int MaxCachedRows = 800;
 
 	private static readonly TimeSpan ReadBudget = TimeSpan.FromMilliseconds(2500.0);
@@ -292,6 +294,15 @@ public sealed class ConversationContextTracker : IDisposable
 			Memory = memory,
 			Profile = profile
 		};
+	}
+
+	// Starts a read pass now (e.g. while the selection is being copied) so CaptureAsync finds a fresh buffer.
+	public void Prefetch()
+	{
+		if (IsRunning)
+		{
+			_ = RefreshAsync(CancellationToken.None);
+		}
 	}
 
 	public ChatContact? ContactFor(ChatWindowInfo chat)
@@ -599,6 +610,10 @@ public sealed class ConversationContextTracker : IDisposable
 		{
 			return 400;
 		}
+		if (info.AppId == "whatsapp" && appSettings.WhatsAppDeepReadEnabled)
+		{
+			return TickWhatsApp(info, forced, out read);
+		}
 		Stopwatch stopwatch = Stopwatch.StartNew();
 		AutomationElement automationElement = EnsureContainer(info);
 		if ((object)automationElement == null)
@@ -634,38 +649,11 @@ public sealed class ConversationContextTracker : IDisposable
 			IReadOnlyList<VisibleMessage> readOnlyList = ReadMessages(children, info, appSettings.AdaptiveSpeakerEnabled, out bool newChat);
 			_lastSignature = text;
 			_lastFullReadUtc = DateTime.UtcNow;
-			if (readOnlyList.Count > 0)
+			if (readOnlyList.Count > 0 && (newChat || _titleCache.Length == 0))
 			{
-				if (newChat || _titleCache.Length == 0)
-				{
-					_titleCache = ReadTitle(automationElement, info);
-				}
-				string title = _titleCache;
-				string contactKey;
-				IReadOnlyList<string> readOnlyList2 = Merge(info, readOnlyList, title, out contactKey);
-				read = true;
-				if (readOnlyList2.Count > 0 && contactKey.Length > 0)
-				{
-					try
-					{
-						Pretranslator.Shared.Offer(info, contactKey, readOnlyList2);
-					}
-					catch (Exception error)
-					{
-						DiagnosticLog.Error("pretranslate.offer", error);
-					}
-				}
+				_titleCache = ReadTitle(automationElement, info);
 			}
-			else
-			{
-				lock (_gate)
-				{
-					if (_current != null && _current.Handle == info.Handle)
-					{
-						_current = null;
-					}
-				}
-			}
+			read = Publish(info, readOnlyList, _titleCache);
 		}
 		catch (ElementNotAvailableException)
 		{
@@ -683,6 +671,80 @@ public sealed class ConversationContextTracker : IDisposable
 			return 200;
 		}
 		return (int)Math.Clamp(Math.Max(1500L, elapsedMilliseconds * 3), 1500L, 6000L);
+	}
+
+	// WhatsApp goes through UIA3 (WhatsAppWebReader): same poll / read-on-change / merge cycle as Zalo, but a
+	// whole read costs tens of milliseconds, so there is no per-bubble cache or time budget.
+	private int TickWhatsApp(ChatWindowInfo info, bool forced, out bool read)
+	{
+		read = false;
+		Stopwatch stopwatch = Stopwatch.StartNew();
+		string signature = _whatsApp.Poll(info);
+		if (signature == null)
+		{
+			return 3000;
+		}
+		if (signature == _lastSignature && DateTime.UtcNow - _lastFullReadUtc < FullReadEvery && (!forced || HasBuffer(info)))
+		{
+			Touch(info);
+			read = true;
+			return (DateTime.UtcNow - _lastChangeUtc > IdleAfter && UserIdle(IdleAfter)) ? 4000 : 1500;
+		}
+		_lastChangeUtc = DateTime.UtcNow;
+		_lastSignature = signature;
+		_lastFullReadUtc = DateTime.UtcNow;
+		IReadOnlyList<WhatsAppWebReader.Row> rows = _whatsApp.Read(TransLinguaWindows.ChatContextAdapter.For(info.AppId), out string title);
+		List<VisibleMessage> visible = new List<VisibleMessage>(rows.Count);
+		foreach (WhatsAppWebReader.Row row in rows)
+		{
+			string text = CleanRowText(row.Text);
+			if (text != null && (visible.Count == 0 || visible[visible.Count - 1].Key != Key(text)))
+			{
+				visible.Add(new VisibleMessage(row.Speaker, text, Key(text)));
+			}
+		}
+		read = Publish(info, visible, title);
+		DiagnosticLog.Info("context.background.whatsapp", $"rows={rows.Count} messages={visible.Count} known_speaker={visible.Count((VisibleMessage x) => x.Speaker != "unknown")} title={(title.Length > 0 ? "yes" : "no")} ms={stopwatch.ElapsedMilliseconds}");
+		return 1500;
+	}
+
+	// Merges a read into the conversation buffers and offers new incoming messages to the pretranslator.
+	private bool Publish(ChatWindowInfo info, IReadOnlyList<VisibleMessage> visible, string title)
+	{
+		if (visible.Count == 0)
+		{
+			lock (_gate)
+			{
+				if (_current != null && _current.Handle == info.Handle)
+				{
+					_current = null;
+				}
+			}
+			return false;
+		}
+		IReadOnlyList<string> incoming = Merge(info, visible, title, out string contactKey);
+		if (incoming.Count > 0 && contactKey.Length > 0)
+		{
+			try
+			{
+				Pretranslator.Shared.Offer(info, contactKey, incoming);
+			}
+			catch (Exception error)
+			{
+				DiagnosticLog.Error("pretranslate.offer", error);
+			}
+		}
+		return true;
+	}
+
+	// A bubble's raw text without timestamps, status lines and display metadata; null when nothing useful is left.
+	private static string? CleanRowText(string raw)
+	{
+		string text = TransLinguaWindows.ChatContextAdapter.CleanBubbleText(raw);
+		text = string.Join("\n", from x in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+			where !StatusLine.IsMatch(x) && !ConversationPolicy.IsDisplayMetadata(x)
+			select x);
+		return TransLinguaWindows.ChatContextAdapter.IsUsefulContextLine(text, "") ? Truncate(text, 1300) : null;
 	}
 
 	private void ResetContainer()
@@ -1082,13 +1144,9 @@ public sealed class ConversationContextTracker : IDisposable
 				continue;
 			}
 			Rect union = rows[i].Value.Union;
-			string text2 = TransLinguaWindows.ChatContextAdapter.CleanBubbleText(rows[i].Value.Text);
-			text2 = string.Join("\n", from x in text2.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-				where !StatusLine.IsMatch(x) && !ConversationPolicy.IsDisplayMetadata(x)
-				select x);
-			if (TransLinguaWindows.ChatContextAdapter.IsUsefulContextLine(text2, ""))
+			string text2 = CleanRowText(rows[i].Value.Text);
+			if (text2 != null)
 			{
-				text2 = Truncate(text2, 1300);
 				string speaker = (union.IsEmpty ? "unknown" : chatContextAdapter.SpeakerFor(ToPixel(union), area));
 				string text3 = Key(text2);
 				if (list.Count <= 0 || !(list[list.Count - 1].Key == text3))

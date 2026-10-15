@@ -20,6 +20,7 @@ Start-Sleep -Seconds 4
 $target = Get-Process $App -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if (-not $target) { Write-Output "no $App window"; Stop-Process -Id $p.Id -Force; exit 1 }
 $h = $target.MainWindowHandle
+$previous = [F]::GetForegroundWindow()
 # ALT tap releases the foreground lock so SetForegroundWindow succeeds.
 [F]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [F]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
 [F]::SetForegroundWindow($h) | Out-Null
@@ -39,5 +40,7 @@ Write-Output ("MSTrans CPU over {0}s: {1:N2}s ({2:N1}%)" -f $Seconds, ($cpu1 - $
 if ($cpuMid) { $span = ((Get-Date) - $tMid).TotalSeconds; Write-Output ("steady CPU over last {0:N0}s: {1:N2}s = {2:N0}% of one core" -f $span, ($cpu1 - $cpuMid).TotalSeconds, (100 * ($cpu1 - $cpuMid).TotalSeconds / $span)) }
 Write-Output ("still foreground: " + ([F]::GetForegroundWindow() -eq $h))
 Stop-Process -Id $p.Id -Force
+# Hand the foreground back to whatever the user had before the test.
+[F]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [F]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero); [F]::SetForegroundWindow($previous) | Out-Null
 Start-Sleep -Milliseconds 500
 Get-Content (Join-Path $DataDir 'Logs\*.log') | Where-Object { $_ -match 'context\.|uia\.|selection\.' }

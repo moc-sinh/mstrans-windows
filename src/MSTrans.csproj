@@ -16,9 +16,9 @@
     <SelfContained>false</SelfContained>
     <ApplicationIcon>Assets\mstrans.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.10.0</Version>
-    <AssemblyVersion>1.10.0.0</AssemblyVersion>
-    <FileVersion>1.10.0.0</FileVersion>
+    <Version>1.10.1</Version>
+    <AssemblyVersion>1.10.1.0</AssemblyVersion>
+    <FileVersion>1.10.1.0</FileVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Company>MSTrans</Company>
     <Product>MSTrans</Product>
@@ -29,6 +29,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Tesseract" Version="5.2.0" />
+    <!-- UIA3 COM client: reaches WhatsApp Desktop's WebView2 content, which System.Windows.Automation cannot see. -->
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\mstrans.ico" />

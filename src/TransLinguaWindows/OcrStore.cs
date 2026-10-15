@@ -67,7 +67,7 @@ public static class OcrStore
 	private static string EnsureRootFull(out List<string> files)
 	{
 		files = new List<string>();
-		using Stream stream = typeof(OcrStore).Assembly.GetManifestResourceStream("MSTrans.OcrPack.zip") ?? throw new InvalidOperationException("Bản app thiếu bộ OCR tích hợp. Tải lại MSTrans 1.10.0.");
+		using Stream stream = typeof(OcrStore).Assembly.GetManifestResourceStream("MSTrans.OcrPack.zip") ?? throw new InvalidOperationException("Bản app thiếu bộ OCR tích hợp. Tải lại MSTrans 1.10.1.");
 		string text = Convert.ToHexString(SHA256.HashData(stream));
 		stream.Position = 0L;
 		using ZipArchive zipArchive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);

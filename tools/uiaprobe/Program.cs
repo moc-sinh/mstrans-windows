@@ -40,9 +40,30 @@ static class P
         return n;
     }
 
-    static void Main()
+    // UIA2 (managed) view of the same WhatsApp window, to compare with wa3.
+    static void Wa2()
+    {
+        IntPtr wa = IntPtr.Zero;
+        EnumWindows((h, _) => { if (IsWindowVisible(h) && Proc(h) == "WhatsApp.Root" && Cls(h) == "WinUIDesktopWin32WindowClass") wa = h; return true; }, IntPtr.Zero);
+        if (wa == IntPtr.Zero) { Console.WriteLine("no WhatsApp window"); return; }
+        var sw = Stopwatch.StartNew();
+        foreach (var (name, walker) in new[] { ("Raw", TreeWalker.RawViewWalker), ("Control", TreeWalker.ControlViewWalker) })
+        {
+            int n = 0, maxD = 0; var st = new Stack<(AutomationElement, int)>(); st.Push((AutomationElement.FromHandle(wa), 0)); long t = sw.ElapsedMilliseconds;
+            while (st.Count > 0 && n < 4000 && sw.ElapsedMilliseconds - t < 20000)
+            {
+                var (e, d) = st.Pop(); n++; maxD = Math.Max(maxD, d);
+                try { var c = walker.GetFirstChild(e); while (c != null) { st.Push((c, d + 1)); c = walker.GetNextSibling(c); } } catch { }
+            }
+            Console.WriteLine("UIA2 " + name + "View: nodes=" + n + " maxDepth=" + maxD + " ms=" + (sw.ElapsedMilliseconds - t));
+        }
+    }
+
+    static void Main(string[] args)
     {
         SetProcessDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2
+        if (args.Length > 0 && args[0] == "wa3") { if (args.Length > 1 && args[1] == "tree") Wa3.Tree(); else if (args.Length > 1 && args[1] == "rows") Wa3.Rows(); else Wa3.Run(); return; }
+        if (args.Length > 0 && args[0] == "wa2") { Wa2(); return; }
         var sw = Stopwatch.StartNew();
         IntPtr zalo = IntPtr.Zero;
         EnumWindows((h, _) => { if (IsWindowVisible(h) && Proc(h) == "Zalo" && Cls(h) == "Chrome_WidgetWin_1" && Title(h) == "Zalo") zalo = h; return true; }, IntPtr.Zero);

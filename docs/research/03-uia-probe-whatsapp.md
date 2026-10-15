@@ -32,3 +32,34 @@ Window WinUIDesktopWin32WindowClass 'WhatsApp'
 - Vẫn còn 94 lần `quick.context app=whatsapp` trong log, nghĩa là người dùng dịch được trên WhatsApp bằng đường khác (clipboard/phím tắt). Bản đồ `capture-uia` cần xác nhận đường nào.
 - Hướng khả thi cho WhatsApp: (1) lấy vùng chọn bằng **Ctrl+C mô phỏng + đọc clipboard + khôi phục**; (2) draft: Ctrl+A/Ctrl+C để đọc, Ctrl+V để thay (đã có cơ chế dán với guard fail-closed); (3) ngữ cảnh: OCR cục bộ vùng chat (đã có Tesseract; cân nhắc Windows.Media.Ocr nhanh/chính xác hơn) chỉ khi người dùng bấm dịch, không quét liên tục; (4) toạ độ tin cho popup: dò khung bong bóng bằng pixel (đã có `PopupLayout199Patch.DetectBubble`).
 - Hướng cần thử thêm (chưa chứng minh): bật accessibility của WebView2 từ phía client bằng cách gửi `WM_GETOBJECT` tới HWND `Chrome_WidgetWin_0`, hoặc dùng `IUIAutomation` COM (UIA3, `IUIAutomationElement::FindAll` với `TreeScope_Subtree` qua `CUIAutomation8`) thay vì `System.Windows.Automation` (UIA2 managed, cũ) — UIA3 đôi khi thấy cây WebView2 mà UIA2 không thấy.
+
+## Probe v3: UIA3 (COM `CUIAutomation8`), 15/10/2026 chiều
+
+Công cụ: `tools/uiaprobe` chế độ `wa3`, `wa3 tree`, `wa3 rows`, `wa2` (so sánh). Chỉ đọc, không đổi focus; tên nút chỉ ghi độ dài, chữ của tin chỉ ghi "hình dạng" (loại dòng + độ dài). Cửa sổ WhatsApp lúc này nằm ở màn hình trái, 1936×1048.
+
+| Cách hỏi | Kết quả |
+|---|---|
+| UIA2 (`System.Windows.Automation`), RawView và ControlView | 15 nút, sâu 3, 14–20 ms (như probe v2) |
+| UIA3, RawView từ cửa sổ WhatsApp | **2 048 nút, sâu 35, 0,6 s** (Group 940, Text 422, DataItem 210, Document 10…) |
+| UIA3 từ HWND `Chrome_WidgetWin_0` (một bản cây) | 1 013 nút, 0,3 s |
+| Gửi `WM_GETOBJECT` / `AccessibleObjectFromWindow` | không cần: UIA3 thấy cây ngay từ lần đầu |
+| `ElementFromPoint` giữa khung chat (UIA3) | vẫn chỉ trả pane WebView2 (không đi sâu), nên phải đi theo cây |
+
+Cấu trúc (một bản cây, dưới `Document`):
+
+```
+Group aid=main (khung chat bên phải)
+├─ Group role=banner (đầu khung): nút rộng nhất có Name = tên người/nhóm
+├─ Group … Group (cuộn) ── DataItem role=row × N (mỗi tin một dòng; N ≈ 9–22 tuỳ đã cuộn)
+└─ Group role=contentinfo ── Edit role=textbox (ô soạn: TextPattern=Y, ValuePattern=Y)
+Group aid=side ── DataGrid role=grid ── DataItem role=row (danh sách chat bên trái)
+```
+
+- Tìm `Document` (FindFirst theo ControlType) 16–57 ms; tìm `aid=main` theo bề rộng ~38 nút 20–40 ms; `FindAll` DataItem dưới `main` 4–10 ms.
+- `Document` có **TextPattern**. `RangeFromChild(row).GetText()` trả chữ của một dòng trong 0–2 ms, kể cả dòng đã cuộn khỏi màn hình (WhatsApp chỉ giữ 2 nút cho dòng đó). `GetSelection()` cũng chạy (đọc được vùng bôi đen mà không cần Ctrl+C, chưa dùng).
+- Hình dạng chữ một dòng: `[nhãn "Bạn:" hoặc "Tên:"] | dòng tin… | HH:mm | ￼ (biểu tượng) | "đã chỉnh sửa"…`. Nhãn chỉ có ở tin đầu của một loạt, và là nút `Group` không con, đứng đầu nội dung dòng. Dòng không có giờ là chip ngày / thông báo hệ thống.
+- Lớp CSS là chuỗi rút gọn kiểu `x1n2onr6`, không có `message-in/out`; người nói lấy theo vị trí bong bóng (con hẹp hơn dòng): tin đến sát trái (lề trái 72 px), tin đi sát phải (lề phải 73 px).
+
+Kết luận: **dùng UIA3 đọc được ngữ cảnh WhatsApp, nhanh hơn Zalo khoảng 100 lần mỗi tin**, không cần OCR. Đã làm trong 1.10.1 (`WhatsAppWebReader.cs`). OCR vùng chat khi bấm dịch chỉ còn là đường dự phòng nếu bản WhatsApp sau đổi cấu trúc.
+
+Chạy thật bản 1.10.1 (dữ liệu thử tách riêng, 45 s, WhatsApp ở trước): lượt đọc đầu 98 ms (9 tin, biết người nói 9/9, có tên chat), các lượt sau 26–42 ms (16 tin, biết người nói 14/16); MSTrans dùng 0,36 s CPU trong 45 s.

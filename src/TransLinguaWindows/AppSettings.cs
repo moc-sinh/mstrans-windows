@@ -87,6 +87,12 @@ public sealed class AppSettings
 
 	public bool EconomyMode { get; set; }
 
+	public bool WhatsAppDeepReadEnabled { get; set; } = true;
+
+	public bool QuickFastStartEnabled { get; set; } = true;
+
+	public bool PromptCacheLayoutEnabled { get; set; } = true;
+
 	[JsonIgnore]
 	public bool UseTranslationMemory
 	{
@@ -211,6 +217,9 @@ public sealed class AppSettings
 			MeaningCheckAuto = MeaningCheckAuto,
 			ExtraChatAppsEnabled = ExtraChatAppsEnabled,
 			EconomyMode = EconomyMode,
+			WhatsAppDeepReadEnabled = WhatsAppDeepReadEnabled,
+			QuickFastStartEnabled = QuickFastStartEnabled,
+			PromptCacheLayoutEnabled = PromptCacheLayoutEnabled,
 			GlossaryText = GlossaryText,
 			CompactMode = CompactMode,
 			CompactWidth = CompactWidth,

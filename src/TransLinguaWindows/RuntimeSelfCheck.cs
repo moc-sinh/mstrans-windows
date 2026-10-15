@@ -18,7 +18,15 @@ public static class RuntimeSelfCheck
 		string errorType = null;
 		try
 		{
-			checks["version"] = AppIdentity.DisplayVersion == "1.10.0";
+			checks["version"] = AppIdentity.DisplayVersion == "1.10.1";
+			// WhatsApp row text: label and time stripped, a time inside the message kept, rows without a time dropped.
+			checks["whatsapp_rows"] = WhatsAppWebReader.Body("Bạn:\nHẹn 9:30 nhé\nmai gặp\n10:30\n\uFFFC\n\uFFFC", "Bạn:") == "Hẹn 9:30 nhé\nmai gặp" && WhatsAppWebReader.Body("HÔM NAY", "") == "" && WhatsAppWebReader.Body("ok\n9:05 SA\nĐã chỉnh sửa", "") == "ok";
+			// Cache layout: glossary first, the message last; model and store=false unchanged.
+			using (JsonDocument body = JsonDocument.Parse(JsonSerializer.Serialize(AssistantClient.DirectBody(new AppSettings(), new AssistantRequest("translate", "hello", "auto", "vi", "auto", "natural", ChatContextSnapshot.Empty, "incoming"), stream: true))))
+			{
+				string input = body.RootElement.GetProperty("input").GetString() ?? "";
+				checks["prompt_layout"] = input.StartsWith("{\"glossary\"", StringComparison.Ordinal) && input.EndsWith("\"direction\":\"incoming\",\"selected_message\":\"hello\"}", StringComparison.Ordinal) && body.RootElement.GetProperty("model").GetString() == "gpt-6-luna" && !body.RootElement.GetProperty("store").GetBoolean();
+			}
 			checks["languages"] = (from x in LanguageCatalog.All.Take(4)
 				select x.Code).SequenceEqual(new string[4] { "en", "zh-Hans", "zh-Hant", "vi" });
 			checks["standalone_function_keys"] = Enumerable.Range(1, 11).All((int i) => new ShortcutBinding
@@ -49,7 +57,7 @@ public static class RuntimeSelfCheck
 		{
 			errorType = ex.GetType().Name + "/" + ex.GetBaseException().GetType().Name;
 		}
-		bool flag = errorType == null && checks.Count == 7 && checks.Values.All((bool x) => x);
+		bool flag = errorType == null && checks.Count == 9 && checks.Values.All((bool x) => x);
 		Directory.CreateDirectory(AppDataPaths.RootDirectory);
 		File.WriteAllText(Path.Combine(AppDataPaths.RootDirectory, "self-check.json"), JsonSerializer.Serialize(new
 		{

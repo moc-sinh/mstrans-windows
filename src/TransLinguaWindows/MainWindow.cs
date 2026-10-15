@@ -1355,19 +1355,23 @@ public partial class MainWindow : Window
 		UpdateButtons();
 		UpdateContext();
 		_quickMonitor.Start();
+		bool fastStart = _settings.QuickFastStartEnabled;
+		if (fastStart)
+		{
+			// Overlap the TLS warm-up and a context refresh with the Ctrl+C copy instead of running them after it.
+			AssistantClient.WarmUp(_settings);
+			ConversationContextTracker.Shared.Prefetch();
+		}
 		try
 		{
-			string text = surfaceCapture?.Text;
-			if (text == null)
+			// The copy starts (Ctrl+C is sent synchronously) before the popup is shown, so showing it costs no time.
+			Task<string?> textTask = (surfaceCapture?.Text ?? selection) is string known ? Task.FromResult<string?>(known) : CaptureTextAsync(chat.Handle, cancellation);
+			if (fastStart)
 			{
-				string text2 = selection;
-				if (text2 == null)
-				{
-					text2 = await CaptureTextAsync(chat.Handle, cancellation);
-				}
-				text = text2;
+				QuickWindow.SetState(_quickTarget, "", "Đang lấy nội dung để dịch…", busy: true, canEdit: false, canApply: false, "", showRetry: false, !read);
+				QuickWindow.ShowAt(chat, _quickCursor, _quickAnchor);
 			}
-			string text3 = text;
+			string text3 = await textTask;
 			cancellation.ThrowIfCancellationRequested();
 			if (_quickDesktop.Foreground != chat.Handle || !_quickDesktop.IsCurrent(chat))
 			{
