@@ -2,7 +2,7 @@
 
 ## Trạng thái
 
-- **Bản 1.10.2 đã đóng gói:** `dist/MSTrans-1.10.2-win-x64.zip`, kèm file `.sha256`. EXE một file 82,8 MB, `SELF-CHECK` đạt (10/10). Chưa commit lúc viết.
+- **Bản 1.10.2 đã đóng gói:** `dist/MSTrans-1.10.2-win-x64.zip`, kèm file `.sha256`. EXE một file 82,8 MB, `SELF-CHECK` đạt (10/10). Commit a17a37e. Đang chạy trên máy với cài đặt thật từ 15:58.
 - Ghi chú phát hành cho người dùng: [DOC-TRUOC-1.10.2.md](DOC-TRUOC-1.10.2.md) (bản trước: [DOC-TRUOC-1.10.1.md](DOC-TRUOC-1.10.1.md), [DOC-TRUOC-1.10.0.md](DOC-TRUOC-1.10.0.md)).
 - Mã nguồn: git nhánh `main` trong thư mục này (mã 1.9.9 dịch ngược bằng ILSpy + XAML thật 1.9.3).
 
@@ -44,7 +44,7 @@ Ba thay đổi, mỗi cái một công tắc trong `AppSettings` + `Optimization
 
 Log thật 1.9.x: `quick.start` → `quick.context` trung vị 301 ms, p90 729 ms. Khoảng giữa các bước UI khác không đáng kể (trung vị 2 ms và 18 ms). Thời gian chờ OpenAI vẫn là phần lớn (trung vị 2,0 s).
 
-## 1.10.2 (chưa commit lúc viết)
+## 1.10.2 (commit a17a37e)
 
 **Lấy đoạn bôi đen trên WhatsApp không qua clipboard** (`WhatsAppSelectionEnabled`, mục "Tối ưu & chi phí", mặc định bật):
 
@@ -71,6 +71,8 @@ Chạy thật (WhatsApp 2.2639 đang mở, không ở trước; dùng `wa3 sel t
 
 Vùng chọn khi thử được tạo bằng `TextRange.Select()` qua UIA, không bằng chuột. Thử xong thu về con trỏ.
 
+Dùng thật (log sản xuất, WhatsApp, API thật): đọc vùng bôi đen 42 ký tự trong 124 ms qua UIA3; 15 tin ngữ cảnh, tin cậy cao; OpenAI 2,1 s (chữ đầu 1,8 s); cả lần dịch 2,4 s; `ai.usage` 1 139 token vào, 0 cached, 35 ra.
+
 ## Số liệu đo trực tiếp (Zalo 26.10.11, dữ liệu thử tách riêng, không có API key)
 
 | Chỉ số | Trước | Sau |
@@ -82,7 +84,7 @@ Vùng chọn khi thử được tạo bằng `TextRange.Select()` qua UIA, khôn
 
 ## Chưa làm / chưa kiểm
 
-- Chưa dịch thật qua OpenAI với 1.10.0/1.10.1; chưa bấm chip đến lúc ra bản dịch; chưa xem tận mắt popup hiện sớm; chưa đo `ai.usage` thật.
+- Đã dịch thật 1 lần với 1.10.2 trên WhatsApp (tin gửi đi, qua F3). Chưa dịch thật trên Zalo với 1.10.x; chưa bấm chip đến lúc ra bản dịch; chưa xem tận mắt popup hiện sớm; chưa đo `ai.usage` thật.
 - WhatsApp: đã có ngữ cảnh (1.10.1) và lấy vùng bôi đen (1.10.2) bằng UIA3. Chưa đo CPU của WhatsApp khi bật accessibility.
 - 1.10.2: chưa bôi đen bằng chuột rồi bấm F1/chip trong app thật (cần API key và đưa WhatsApp lên trước). Chưa biết emoji trong tin hiện ra là U+FFFC hay ký tự thật qua UIA (chat thử không có emoji). Nếu là U+FFFC, tin có emoji sẽ đi đường Ctrl+C.
 - `tests/ctx` chưa cập nhật cho mã 1.9.9; chưa có test tự động cho chip cử chỉ và bộ nhớ theo bong bóng (đã kiểm bằng chạy thật).
