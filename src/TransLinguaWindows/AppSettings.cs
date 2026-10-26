@@ -93,6 +93,8 @@ public sealed class AppSettings
 
 	public bool WhatsAppSelectionEnabled { get; set; } = true;
 
+	public bool ZaloScreenContextEnabled { get; set; } = true;
+
 	public bool PromptCacheLayoutEnabled { get; set; } = true;
 
 	[JsonIgnore]
@@ -222,6 +224,7 @@ public sealed class AppSettings
 			WhatsAppDeepReadEnabled = WhatsAppDeepReadEnabled,
 			QuickFastStartEnabled = QuickFastStartEnabled,
 			WhatsAppSelectionEnabled = WhatsAppSelectionEnabled,
+			ZaloScreenContextEnabled = ZaloScreenContextEnabled,
 			PromptCacheLayoutEnabled = PromptCacheLayoutEnabled,
 			GlossaryText = GlossaryText,
 			CompactMode = CompactMode,

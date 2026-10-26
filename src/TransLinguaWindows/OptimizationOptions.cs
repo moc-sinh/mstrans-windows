@@ -8,7 +8,7 @@ public static class OptimizationOptions
 {
 	public sealed record Option(string Key, string Label, string Cost, Func<AppSettings, bool> Get, Action<AppSettings, bool> Set, bool InTray = true);
 
-	public static IReadOnlyList<Option> All { get; } = new Option[15]
+	public static IReadOnlyList<Option> All { get; } = new Option[16]
 	{
 		new Option("economy", "Chế độ tiết kiệm chi phí", "tối đa 5 tin ngữ cảnh; tạm tắt bộ nhớ dịch, nhớ theo người, dịch trước, tự kiểm tra nghĩa", (AppSettings s) => s.EconomyMode, delegate(AppSettings s, bool v)
 		{
@@ -57,6 +57,10 @@ public static class OptimizationOptions
 		new Option("whatsapp_read", "Đọc ngữ cảnh trên WhatsApp", "không tốn phí; WhatsApp có thể dùng thêm chút CPU khi đang mở", (AppSettings s) => s.WhatsAppDeepReadEnabled, delegate(AppSettings s, bool v)
 		{
 			s.WhatsAppDeepReadEnabled = v;
+		}, InTray: false),
+		new Option("zalo_screen", "Zalo: đọc ngữ cảnh từ màn hình", "không tốn phí; không làm Zalo giật (tắt thì đọc qua giao diện Zalo như bản cũ)", (AppSettings s) => s.ZaloScreenContextEnabled, delegate(AppSettings s, bool v)
+		{
+			s.ZaloScreenContextEnabled = v;
 		}, InTray: false),
 		new Option("whatsapp_selection", "Lấy đoạn bôi đen trên WhatsApp không qua clipboard", "không tốn phí; giữ nguyên nội dung bạn đã sao chép", (AppSettings s) => s.WhatsAppSelectionEnabled, delegate(AppSettings s, bool v)
 		{

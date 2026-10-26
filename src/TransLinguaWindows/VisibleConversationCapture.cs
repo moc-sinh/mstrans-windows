@@ -319,6 +319,56 @@ public static class VisibleConversationCapture
 		}
 	}
 
+	// Text lines with their boxes (in bitmap pixels) for screen-read chat context. Shares the engine and gate
+	// with F4; returns null when the engine stays busy longer than waitMs or OCR fails.
+	internal static List<ChatScreen.Line>? OcrLines(Bitmap prepared, string language, int waitMs)
+	{
+		if (!OcrGate.Wait(waitMs))
+		{
+			return null;
+		}
+		bool ok = false;
+		try
+		{
+			TesseractEngine engine = OcrEngineFor(OcrStore.EnsureRoot(), language);
+			using MemoryStream stream = new MemoryStream();
+			prepared.Save(stream, System.Drawing.Imaging.ImageFormat.Bmp);
+			using Pix image = Pix.LoadFromMemory(stream.ToArray());
+			using Page page = engine.Process(image, PageSegMode.SparseText);
+			using ResultIterator iterator = page.GetIterator();
+			List<ChatScreen.Line> lines = new List<ChatScreen.Line>();
+			iterator.Begin();
+			do
+			{
+				string text = iterator.GetText(PageIteratorLevel.TextLine)?.Trim();
+				if (!string.IsNullOrWhiteSpace(text) && iterator.TryGetBoundingBox(PageIteratorLevel.TextLine, out var box))
+				{
+					lines.Add(new ChatScreen.Line(box.X1, box.Y1, box.X2, box.Y2, text));
+				}
+			}
+			while (iterator.Next(PageIteratorLevel.TextLine));
+			ok = true;
+			return lines;
+		}
+		catch (Exception error)
+		{
+			DiagnosticLog.Error("ocr.lines.failed", error);
+			return null;
+		}
+		finally
+		{
+			if (!ok)
+			{
+				DisposeOcrEngine();
+			}
+			else if (_ocrEngine != null)
+			{
+				ScheduleOcrEngineRelease();
+			}
+			OcrGate.Release();
+		}
+	}
+
 	private static byte[] NormalizeContrast(byte[] pixels)
 	{
 		using MemoryStream stream = new MemoryStream(pixels);

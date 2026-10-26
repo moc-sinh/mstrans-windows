@@ -137,6 +137,8 @@ public sealed class ConversationContextTracker : IDisposable
 
 	private bool _incomplete;
 
+	private string _lastScreenFailure = "";
+
 	private string _readStats = "";
 
 	private readonly WhatsAppWebReader _whatsApp = new WhatsAppWebReader();
@@ -229,20 +231,26 @@ public sealed class ConversationContextTracker : IDisposable
 
 	public async Task<ChatContextSnapshot> CaptureAsync(ChatWindowInfo chat, string selectedText, PixelRect? selectedBounds, (int X, int Y) cursor, AppSettings settings, CancellationToken cancellationToken, string direction = "unknown")
 	{
-		if (!IsRunning || !settings.ContextEnabled || !settings.BackgroundContextEnabled || settings.ContextMessageLimit <= 0 || string.IsNullOrWhiteSpace(selectedText) || !ChatWindows.IsCurrent(chat) || ChatWindows.GetForegroundWindow() != chat.Handle)
+		bool screen = UsesScreen(chat.AppId, settings);
+		if (!IsRunning || !settings.ContextEnabled || (!settings.BackgroundContextEnabled && !screen) || settings.ContextMessageLimit <= 0 || string.IsNullOrWhiteSpace(selectedText) || !ChatWindows.IsCurrent(chat) || ChatWindows.GetForegroundWindow() != chat.Handle)
 		{
 			return await ChatContextCapture.CaptureAsync(chat, selectedText, selectedBounds, cursor, settings, cancellationToken, direction);
 		}
 		int limit = ChatContextPolicy.EffectiveMessageLimit(settings);
 		int maxCharacters = ChatContextPolicy.EffectiveMaxCharacters(settings);
 		Stopwatch timer = Stopwatch.StartNew();
-		if (!IsFresh(chat, (direction == "outgoing") ? TimeSpan.FromSeconds(1.5) : FreshFor))
+		bool located = false;
+		// An incoming message already in the buffer needs no fresh read: its context is what came before it.
+		ChatContextSnapshot snapshot = (direction == "outgoing") ? null : FromBuffer(chat, selectedText, direction, limit, out located);
+		if (!located && !IsFresh(chat, (direction == "outgoing") ? TimeSpan.FromSeconds(1.5) : FreshFor))
 		{
-			await RefreshAsync(cancellationToken);
+			await RefreshAsync(cancellationToken, screen ? ScreenRefreshBudget : RefreshBudget);
 		}
-		bool located;
-		ChatContextSnapshot snapshot = FromBuffer(chat, selectedText, direction, limit, out located);
-		if (!located && direction != "outgoing" && timer.ElapsedMilliseconds < 250)
+		if (!located)
+		{
+			snapshot = FromBuffer(chat, selectedText, direction, limit, out located);
+		}
+		if (!located && !screen && direction != "outgoing" && timer.ElapsedMilliseconds < 250)
 		{
 			await RefreshAsync(cancellationToken);
 			snapshot = FromBuffer(chat, selectedText, direction, limit, out located);
@@ -269,7 +277,8 @@ public sealed class ConversationContextTracker : IDisposable
 				Profile = profile
 			}, limit, maxCharacters);
 		}
-		ChatContextSnapshot chatContextSnapshot = await ChatContextCapture.CaptureAsync(chat, selectedText, selectedBounds, cursor, settings, cancellationToken, direction);
+		// The screen reader never falls back to asking Zalo's UI tree: that is what made Zalo stutter.
+		ChatContextSnapshot chatContextSnapshot = screen ? new ChatContextSnapshot(Array.Empty<ChatContextMessage>(), "selection_only", "low", SpeakerReliable: false) : await ChatContextCapture.CaptureAsync(chat, selectedText, selectedBounds, cursor, settings, cancellationToken, direction);
 		if (chatContextSnapshot.HasUsableContext)
 		{
 			DiagnosticLog.Info("context.background.fallback", $"app={chat.AppId} direction={direction} result=live ms={timer.ElapsedMilliseconds}");
@@ -444,7 +453,15 @@ public sealed class ConversationContextTracker : IDisposable
 		}
 	}
 
-	private async Task RefreshAsync(CancellationToken cancellationToken)
+	// OCR of the message column takes ~0.3-0.6 s; give the screen reader room to finish before translating.
+	private static readonly TimeSpan ScreenRefreshBudget = TimeSpan.FromMilliseconds(1500.0);
+
+	private Task RefreshAsync(CancellationToken cancellationToken)
+	{
+		return RefreshAsync(cancellationToken, RefreshBudget);
+	}
+
+	private async Task RefreshAsync(CancellationToken cancellationToken, TimeSpan budget)
 	{
 		TaskCompletionSource<bool> refreshRequest;
 		lock (_gate)
@@ -456,7 +473,7 @@ public sealed class ConversationContextTracker : IDisposable
 			refreshRequest = _refreshRequest;
 		}
 		_wake.Set();
-		await Task.WhenAny(refreshRequest.Task, Task.Delay(RefreshBudget, cancellationToken));
+		await Task.WhenAny(refreshRequest.Task, Task.Delay(budget, cancellationToken));
 		cancellationToken.ThrowIfCancellationRequested();
 	}
 
@@ -575,7 +592,8 @@ public sealed class ConversationContextTracker : IDisposable
 		ExpireOld();
 		AppSettings appSettings = _settings?.Invoke();
 		Func<bool> available = _available;
-		if (appSettings == null || !appSettings.ContextEnabled || !appSettings.BackgroundContextEnabled || appSettings.ContextMessageLimit <= 0 || available == null || !available())
+		bool backgroundOff = appSettings != null && !appSettings.BackgroundContextEnabled;
+		if (appSettings == null || !appSettings.ContextEnabled || (backgroundOff && !forced) || appSettings.ContextMessageLimit <= 0 || available == null || !available())
 		{
 			ResetContainer();
 			_lastForeground = IntPtr.Zero;
@@ -609,6 +627,14 @@ public sealed class ConversationContextTracker : IDisposable
 		if (!forced && (GetAsyncKeyState(1) & 0x8000) != 0)
 		{
 			return 400;
+		}
+		if (UsesScreen(info.AppId, appSettings))
+		{
+			return TickScreen(info, forced, out read);
+		}
+		if (backgroundOff)
+		{
+			return 2000;
 		}
 		if (info.AppId == "whatsapp" && appSettings.WhatsAppDeepReadEnabled)
 		{
@@ -673,11 +699,73 @@ public sealed class ConversationContextTracker : IDisposable
 		return (int)Math.Clamp(Math.Max(1500L, elapsedMilliseconds * 3), 1500L, 6000L);
 	}
 
+	internal static bool UsesScreen(string appId, AppSettings settings)
+	{
+		return appId == "zalo" && settings.ZaloScreenContextEnabled;
+	}
+
+	private static readonly Regex TrailingTime = new Regex("\\s+\\d{1,2}:\\d{2}\\s*$", RegexOptions.Compiled);
+
+	private static readonly Regex LeadingSymbols = new Regex("^[^\\p{L}\\p{N}]+", RegexOptions.Compiled);
+
+	// Zalo by screen pixels + OCR (ChatScreen): nothing is asked of Zalo, so it cannot stutter. Background passes
+	// run only after 1 s without keyboard/mouse input, never while the user types or scrolls.
+	private int TickScreen(ChatWindowInfo info, bool forced, out bool read)
+	{
+		read = false;
+		if (!forced && !UserIdle(TimeSpan.FromSeconds(1.0)))
+		{
+			return 700;
+		}
+		Stopwatch stopwatch = Stopwatch.StartNew();
+		List<ChatScreen.Bubble> bubbles = ChatScreen.Read(info, _lastSignature, forced && !HasBuffer(info), out bool unchanged, out string signature, out string stats);
+		if (unchanged)
+		{
+			Touch(info);
+			read = true;
+			return (DateTime.UtcNow - _lastChangeUtc > IdleAfter && UserIdle(IdleAfter)) ? 4000 : 1500;
+		}
+		if (bubbles == null)
+		{
+			if (stats != _lastScreenFailure)
+			{
+				_lastScreenFailure = stats;
+				DiagnosticLog.Info("context.background.screen_failed", "app=" + info.AppId + " " + stats);
+			}
+			return 3000;
+		}
+		_lastScreenFailure = "";
+		_lastChangeUtc = DateTime.UtcNow;
+		_lastSignature = signature;
+		_lastFullReadUtc = DateTime.UtcNow;
+		List<VisibleMessage> visible = new List<VisibleMessage>(bubbles.Count);
+		foreach (ChatScreen.Bubble bubble in bubbles)
+		{
+			string raw = string.Join("\n", from line in bubble.Text.Split('\n')
+				let clean = TrailingTime.Replace(line, "")
+				where !StatusLine.IsMatch(LeadingSymbols.Replace(clean, ""))
+				select clean);
+			string text = CleanRowText(raw);
+			if (text != null && (visible.Count == 0 || visible[visible.Count - 1].Key != Key(text)))
+			{
+				visible.Add(new VisibleMessage(bubble.Speaker, text, Key(text)));
+			}
+		}
+		read = Publish(info, visible, "");
+		DiagnosticLog.Info("context.background.screen", $"app={info.AppId} bubbles={bubbles.Count} messages={visible.Count} known_speaker={visible.Count((VisibleMessage x) => x.Speaker != "unknown")} forced={forced.ToString().ToLowerInvariant()} ms={stopwatch.ElapsedMilliseconds} {stats}");
+		return 1500;
+	}
+
 	// WhatsApp goes through UIA3 (WhatsAppWebReader): same poll / read-on-change / merge cycle as Zalo, but a
 	// whole read costs tens of milliseconds, so there is no per-bubble cache or time budget.
 	private int TickWhatsApp(ChatWindowInfo info, bool forced, out bool read)
 	{
 		read = false;
+		// Like the screen reader: no background questions to WhatsApp while the user types or scrolls.
+		if (!forced && !UserIdle(TimeSpan.FromSeconds(1.0)))
+		{
+			return 700;
+		}
 		Stopwatch stopwatch = Stopwatch.StartNew();
 		string signature = _whatsApp.Poll(info);
 		if (signature == null)

@@ -18,7 +18,9 @@ public static class RuntimeSelfCheck
 		string errorType = null;
 		try
 		{
-			checks["version"] = AppIdentity.DisplayVersion == "1.10.2";
+			checks["version"] = AppIdentity.DisplayVersion == "1.10.3";
+			// Zalo screen reader: message column found by colour, bubbles grouped and sided without the chat app.
+			checks["zalo_screen"] = ChatScreen.SelfTest();
 			// WhatsApp selection: end icons dropped, bounds are the union of line rects; an inline image, a range
 			// outside the chat pane or an empty one gives null (Ctrl+C fallback).
 			PixelRect pane = new PixelRect(100, 0, 600, 500);
@@ -61,7 +63,7 @@ public static class RuntimeSelfCheck
 		{
 			errorType = ex.GetType().Name + "/" + ex.GetBaseException().GetType().Name;
 		}
-		bool flag = errorType == null && checks.Count == 10 && checks.Values.All((bool x) => x);
+		bool flag = errorType == null && checks.Count == 11 && checks.Values.All((bool x) => x);
 		Directory.CreateDirectory(AppDataPaths.RootDirectory);
 		File.WriteAllText(Path.Combine(AppDataPaths.RootDirectory, "self-check.json"), JsonSerializer.Serialize(new
 		{
