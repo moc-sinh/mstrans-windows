@@ -1,6 +1,14 @@
-# MSTrans 1.10 — Checkpoint 15/10/2026 (tối)
+# MSTrans 1.10 — Checkpoint 26/10/2026
 
 ## Trạng thái
+
+- **Bản 1.10.3 đang chạy trên máy** (cài đặt thật, từ 26/10 19:44): `dist/MSTrans-1.10.3-win-x64.zip`, commit 546b01c, `SELF-CHECK` 11/11. Ghi chú: [DOC-TRUOC-1.10.3.md](DOC-TRUOC-1.10.3.md).
+- 1.10.3: Zalo đọc ngữ cảnh từ màn hình (chụp + dò khung theo màu + OCR Tesseract `vie+eng+chi_sim` trên ảnh chữ đen/trắng), không còn hỏi cây UIA của Zalo trong nền hay khi bấm dịch (`ChatScreen.cs`, `ConversationContextTracker.TickScreen`, công tắc `ZaloScreenContextEnabled`). Đọc ngầm Zalo/WhatsApp chỉ khi người dùng rảnh tay 1 s. Bấm dịch: tin đã có trong bộ nhớ thì dùng ngay; đọc ngầm tắt vẫn có ngữ cảnh Zalo bằng một lần OCR (~0,8 s).
+- Lý do: log thật 19–23/10, đọc UIA chiếm Zalo ~2 giờ trên ~4 giờ dùng, chỉ 23 % lần dịch có ngữ cảnh; người dùng đã tắt đọc ngầm từ 24/10 vì lag.
+- Còn hỏi UIA Zalo: F3 (đọc bản nháp) và "Thay vào ô chat", chỉ khi bấm. Nhớ theo người/dịch trước chưa có tên chat ở chế độ màn hình.
+
+## Trước đó (1.10.2)
+
 
 - **Bản 1.10.2 đã đóng gói:** `dist/MSTrans-1.10.2-win-x64.zip`, kèm file `.sha256`. EXE một file 82,8 MB, `SELF-CHECK` đạt (10/10). Commit a17a37e. Đang chạy trên máy với cài đặt thật từ 15:58.
 - Ghi chú phát hành cho người dùng: [DOC-TRUOC-1.10.2.md](DOC-TRUOC-1.10.2.md) (bản trước: [DOC-TRUOC-1.10.1.md](DOC-TRUOC-1.10.1.md), [DOC-TRUOC-1.10.0.md](DOC-TRUOC-1.10.0.md)).
