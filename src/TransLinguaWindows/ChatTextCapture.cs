@@ -13,7 +13,7 @@ public sealed record ChatTextCapture(ChatWindowInfo Chat, string Text, string Su
 			bool flag = ReplacementVerified && IsOutgoing;
 			if (flag)
 			{
-				flag = (uint)Origin <= 1u;
+				flag = Origin != ChatTextOrigin.Clipboard;
 			}
 			return flag;
 		}

@@ -36,16 +36,6 @@ public static class CompanionPlacement
 		return Clamp(new PixelRect(num3, num4, num3 + num, num4 + num2), area);
 	}
 
-	public static ToolbarPosition Remember(PixelRect toolbar, ChatWindowInfo chat)
-	{
-		PixelRect pixelRect = VisibleArea(chat.Bounds, chat.WorkArea);
-		ToolbarPosition toolbarPosition = new ToolbarPosition();
-		toolbarPosition.X = (double)(toolbar.Left - pixelRect.Left) / (double)Math.Max(1, pixelRect.Width - toolbar.Width);
-		toolbarPosition.Y = (double)(toolbar.Top - pixelRect.Top) / (double)Math.Max(1, pixelRect.Height - toolbar.Height);
-		toolbarPosition.Normalize();
-		return toolbarPosition;
-	}
-
 	public static PixelRect Panel(ChatWindowInfo chat, PixelRect toolbar, double width, double height)
 	{
 		int num = (int)Math.Round(width * chat.Scale);

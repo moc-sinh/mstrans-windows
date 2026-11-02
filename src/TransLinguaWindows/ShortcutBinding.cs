@@ -58,22 +58,6 @@ public sealed class ShortcutBinding
 		};
 	}
 
-	public static ShortcutBinding SmartDefault()
-	{
-		return new ShortcutBinding
-		{
-			MainKey = "Space"
-		};
-	}
-
-	public static ShortcutBinding ConversationDefault()
-	{
-		return new ShortcutBinding
-		{
-			MainKey = "H"
-		};
-	}
-
 	public ShortcutBinding Clone()
 	{
 		return new ShortcutBinding

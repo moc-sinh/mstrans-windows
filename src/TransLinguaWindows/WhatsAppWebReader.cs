@@ -20,7 +20,7 @@ internal sealed class WhatsAppWebReader
 
 	private const int BoundsProperty = 30001, ControlTypeProperty = 30003, NameProperty = 30005, AutomationIdProperty = 30011, AriaRoleProperty = 30101;
 
-	private const int TextPatternId = 10014, ButtonType = 50000, GroupType = 50026, DataItemType = 50029, DocumentType = 50030;
+	private const int TextPatternId = 10014, ButtonType = 50000, EditType = 50004, GroupType = 50026, DataItemType = 50029, DocumentType = 50030;
 
 	private const int MaxRowChars = 1300;
 
@@ -159,7 +159,8 @@ internal sealed class WhatsAppWebReader
 	}
 
 	// The user's selection, read through the Document's TextPattern so the clipboard keeps its content (~3 ms
-	// once the pane is cached). Null when nothing usable is selected; the caller then copies with Ctrl+C.
+	// once the pane is cached). Text "" when nothing is selected (a caret at most); null when the selection cannot
+	// be used as is. The caller then copies with Ctrl+C.
 	public Selection? ReadSelection(ChatWindowInfo chat)
 	{
 		// A read that outlived the caller's timeout must not share the cached elements with the next one.
@@ -184,10 +185,15 @@ internal sealed class WhatsAppWebReader
 					IUIAutomationTextRangeArray ranges = _text!.GetSelection();
 					if (ranges.Length == 0)
 					{
-						return null;
+						return new Selection("", default);
 					}
 					IUIAutomationTextRange range = ranges.GetElement(0);
-					return Selected(range.GetText(MaxSelectionChars) ?? "", range.GetBoundingRectangles() as double[] ?? Array.Empty<double>(), Pixel(pane));
+					string raw = range.GetText(MaxSelectionChars) ?? "";
+					if (raw.Length == 0)
+					{
+						return new Selection("", default);
+					}
+					return Selected(raw, range.GetBoundingRectangles() as double[] ?? Array.Empty<double>(), Pixel(pane));
 				}
 				catch (COMException)
 				{
@@ -195,6 +201,36 @@ internal sealed class WhatsAppWebReader
 				}
 			}
 			return null;
+		}
+	}
+
+	// Whether the keyboard focus is in an edit box inside the chat pane: the message box, not the chat list's search
+	// (probe 02/11/2026: both are role=textbox Edits, only the message box lies inside aid=main). Null when unknown.
+	public bool? ComposerFocused(ChatWindowInfo chat)
+	{
+		lock (_selectionGate)
+		{
+			try
+			{
+				IUIAutomationElement? main = EnsureMain(chat);
+				if (main == null)
+				{
+					return null;
+				}
+				IUIAutomationElement? focused = _uia!.GetFocusedElement();
+				if (focused == null || focused.CurrentControlType != EditType)
+				{
+					return false;
+				}
+				tagRECT box = focused.CurrentBoundingRectangle;
+				tagRECT pane = main.CurrentBoundingRectangle;
+				return box.bottom > box.top && box.left >= pane.left && box.right <= pane.right && box.top >= pane.top && box.bottom <= pane.bottom;
+			}
+			catch (COMException)
+			{
+				Reset();
+				return null;
+			}
 		}
 	}
 

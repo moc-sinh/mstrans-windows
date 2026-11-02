@@ -222,7 +222,7 @@ public sealed class SettingsRepository
 					fileStream.Flush(flushToDisk: true);
 				}
 				AppSettings appSettings2 = JsonSerializer.Deserialize<AppSettings>(File.ReadAllBytes(text)) ?? throw new IOException("Không đọc lại được cài đặt vừa lưu.");
-				if (appSettings2.SchemaVersion != 4 || appSettings2.ProtectedOpenAiKey != appSettings.ProtectedOpenAiKey || appSettings2.ProtectedGatewayToken != appSettings.ProtectedGatewayToken)
+				if (appSettings2.SchemaVersion != 4 || appSettings2.ProtectedOpenAiKey != appSettings.ProtectedOpenAiKey)
 				{
 					throw new IOException("Không xác minh được cài đặt/credential vừa lưu.");
 				}
@@ -244,7 +244,7 @@ public sealed class SettingsRepository
 					catch (JsonException)
 					{
 					}
-					if (appSettings3 != null && ((string.IsNullOrEmpty(appSettings.ProtectedOpenAiKey) && !string.IsNullOrEmpty(appSettings3.ProtectedOpenAiKey)) || (string.IsNullOrEmpty(appSettings.ProtectedGatewayToken) && !string.IsNullOrEmpty(appSettings3.ProtectedGatewayToken))))
+					if (appSettings3 != null && string.IsNullOrEmpty(appSettings.ProtectedOpenAiKey) && !string.IsNullOrEmpty(appSettings3.ProtectedOpenAiKey))
 					{
 						File.Copy(_path, _path + ".bak", overwrite: true);
 					}

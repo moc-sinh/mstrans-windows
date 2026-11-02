@@ -112,7 +112,7 @@ static class OcrProbe
         keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); SetForegroundWindow(hwnd);
         System.Threading.Thread.Sleep(600);
         if (!ChatWindows.TryGet(hwnd, out ChatWindowInfo? chat) || chat == null) { Console.WriteLine("Zalo not recognised"); return; }
-        var settings = new AppSettings { BackgroundContextEnabled = false, ZaloScreenContextEnabled = true, ContextEnabled = true, ContextMessageLimit = 15 };
+        var settings = new AppSettings { BackgroundContextEnabled = false, ContextEnabled = true, ContextMessageLimit = 15 };
         var bubbles = ChatScreen.Read(chat, "", true, out _, out _, out string stats);
         var pick = bubbles?.Where(b => b.Speaker == "them" && b.Text.Length > 12).Skip(1).LastOrDefault();
         if (pick == null) { Console.WriteLine("no incoming bubble to pick: " + stats); return; }

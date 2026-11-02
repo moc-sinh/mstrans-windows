@@ -129,7 +129,7 @@ public sealed class SelectionTranslateService : IDisposable
 	{
 		chat = null;
 		AppSettings appSettings = _settings();
-		if (_disposed || !appSettings.SelectionButtonEnabled || !appSettings.QuickTranslateEnabled || !_available())
+		if (_disposed || !appSettings.SelectionButtonEnabled || !_available())
 		{
 			return false;
 		}

@@ -231,11 +231,15 @@ public sealed class ConversationContextTracker : IDisposable
 
 	public async Task<ChatContextSnapshot> CaptureAsync(ChatWindowInfo chat, string selectedText, PixelRect? selectedBounds, (int X, int Y) cursor, AppSettings settings, CancellationToken cancellationToken, string direction = "unknown")
 	{
-		bool screen = UsesScreen(chat.AppId, settings);
-		if (!IsRunning || !settings.ContextEnabled || (!settings.BackgroundContextEnabled && !screen) || settings.ContextMessageLimit <= 0 || string.IsNullOrWhiteSpace(selectedText) || !ChatWindows.IsCurrent(chat) || ChatWindows.GetForegroundWindow() != chat.Handle)
+		// Zalo (screen) and WhatsApp (UIA3) are read only by this tracker; a translation that needs context forces a
+		// pass even with background reading off. Nothing falls back to UIA2: it stalls Zalo and cannot see WhatsApp's
+		// messages (10/2026 logs: 30 timeouts, then no context).
+		ChatContextSnapshot none = new ChatContextSnapshot(Array.Empty<ChatContextMessage>(), "selection_only", "low", SpeakerReliable: false);
+		if (!IsRunning || !settings.ContextEnabled || settings.ContextMessageLimit <= 0 || string.IsNullOrWhiteSpace(selectedText) || !ChatWindows.IsCurrent(chat) || ChatWindows.GetForegroundWindow() != chat.Handle)
 		{
-			return await ChatContextCapture.CaptureAsync(chat, selectedText, selectedBounds, cursor, settings, cancellationToken, direction);
+			return none;
 		}
+		bool screen = UsesScreen(chat.AppId);
 		int limit = ChatContextPolicy.EffectiveMessageLimit(settings);
 		int maxCharacters = ChatContextPolicy.EffectiveMaxCharacters(settings);
 		Stopwatch timer = Stopwatch.StartNew();
@@ -244,7 +248,7 @@ public sealed class ConversationContextTracker : IDisposable
 		ChatContextSnapshot snapshot = (direction == "outgoing") ? null : FromBuffer(chat, selectedText, direction, limit, out located);
 		if (!located && !IsFresh(chat, (direction == "outgoing") ? TimeSpan.FromSeconds(1.5) : FreshFor))
 		{
-			await RefreshAsync(cancellationToken, screen ? ScreenRefreshBudget : RefreshBudget);
+			await RefreshAsync(cancellationToken, screen ? ScreenRefreshBudget : ((chat.AppId == "whatsapp") ? WhatsAppRefreshBudget : RefreshBudget));
 		}
 		if (!located)
 		{
@@ -256,37 +260,14 @@ public sealed class ConversationContextTracker : IDisposable
 			snapshot = FromBuffer(chat, selectedText, direction, limit, out located);
 		}
 		cancellationToken.ThrowIfCancellationRequested();
-		IReadOnlyList<TranslationMemoryEntry> readOnlyList2;
-		if (!settings.UseTranslationMemory)
-		{
-			IReadOnlyList<TranslationMemoryEntry> readOnlyList = Array.Empty<TranslationMemoryEntry>();
-			readOnlyList2 = readOnlyList;
-		}
-		else
-		{
-			readOnlyList2 = MemoryFor(chat);
-		}
-		IReadOnlyList<TranslationMemoryEntry> memory = readOnlyList2;
-		ContactProfile profile = ProfileFor(chat, settings);
+		IReadOnlyList<TranslationMemoryEntry> memory = MemoryFor(chat);
 		if ((object)snapshot != null && (located || direction == "outgoing"))
 		{
 			DiagnosticLog.Info("context.background.hit", $"app={chat.AppId} direction={direction} located={located.ToString().ToLowerInvariant()} count={snapshot.Messages.Count} ms={timer.ElapsedMilliseconds}");
 			return ChatContextPolicy.Normalize(snapshot with
 			{
-				Memory = memory,
-				Profile = profile
+				Memory = memory
 			}, limit, maxCharacters);
-		}
-		// The screen reader never falls back to asking Zalo's UI tree: that is what made Zalo stutter.
-		ChatContextSnapshot chatContextSnapshot = screen ? new ChatContextSnapshot(Array.Empty<ChatContextMessage>(), "selection_only", "low", SpeakerReliable: false) : await ChatContextCapture.CaptureAsync(chat, selectedText, selectedBounds, cursor, settings, cancellationToken, direction);
-		if (chatContextSnapshot.HasUsableContext)
-		{
-			DiagnosticLog.Info("context.background.fallback", $"app={chat.AppId} direction={direction} result=live ms={timer.ElapsedMilliseconds}");
-			return chatContextSnapshot with
-			{
-				Memory = memory,
-				Profile = profile
-			};
 		}
 		if ((object)snapshot != null && snapshot.Messages.Count > 0)
 		{
@@ -294,17 +275,15 @@ public sealed class ConversationContextTracker : IDisposable
 			return ChatContextPolicy.Normalize(snapshot with
 			{
 				Confidence = "medium",
-				Memory = memory,
-				Profile = profile
+				Memory = memory
 			}, limit, maxCharacters);
 		}
-		return chatContextSnapshot with
+		DiagnosticLog.Info("context.background.miss", $"app={chat.AppId} direction={direction} screen_failure={(screen ? (_lastScreenFailure.Length > 0 ? "yes" : "no") : "n/a")} ms={timer.ElapsedMilliseconds}");
+		return none with
 		{
-			Memory = memory,
-			Profile = profile
+			Memory = memory
 		};
 	}
-
 	// Starts a read pass now (e.g. while the selection is being copied) so CaptureAsync finds a fresh buffer.
 	public void Prefetch()
 	{
@@ -325,78 +304,6 @@ public sealed class ConversationContextTracker : IDisposable
 			}
 			return new ChatContact(current.Handle, current.AppId, current.Title, current.ContactKey);
 		}
-	}
-
-	private ContactProfile? ProfileFor(ChatWindowInfo chat, AppSettings settings)
-	{
-		if (!settings.UseContactMemory || settings.ConnectionMode == "gateway")
-		{
-			return null;
-		}
-		ChatContact chatContact = ContactFor(chat);
-		if ((object)chatContact == null)
-		{
-			return null;
-		}
-		try
-		{
-			ContactProfile contactProfile = ContactMemory.Shared.Get(chatContact.Key);
-			return (contactProfile == null || contactProfile.IsEmpty) ? null : contactProfile;
-		}
-		catch (Exception error)
-		{
-			DiagnosticLog.Error("contact.get", error);
-			return null;
-		}
-	}
-
-	public ChatContextSnapshot ContextBefore(ChatWindowInfo chat, string text, AppSettings settings, string contactKey)
-	{
-		ContactProfile contactProfile = null;
-		if (settings.UseContactMemory && settings.ConnectionMode != "gateway" && contactKey.Length > 0)
-		{
-			try
-			{
-				contactProfile = ContactMemory.Shared.Get(contactKey);
-				if (contactProfile != null && contactProfile.IsEmpty)
-				{
-					contactProfile = null;
-				}
-			}
-			catch (Exception error)
-			{
-				DiagnosticLog.Error("contact.get", error);
-			}
-		}
-		int num = ChatContextPolicy.EffectiveMessageLimit(settings);
-		int maxCharacters = ChatContextPolicy.EffectiveMaxCharacters(settings);
-		IReadOnlyList<TranslationMemoryEntry> memory = Array.Empty<TranslationMemoryEntry>();
-		ChatContextSnapshot chatContextSnapshot = null;
-		lock (_gate)
-		{
-			ConversationBuffer conversationBuffer = _conversations.FirstOrDefault((ConversationBuffer x) => x.Handle == chat.Handle && x.ContactKey.Length > 0 && x.ContactKey == contactKey);
-			if (conversationBuffer != null)
-			{
-				if (settings.UseTranslationMemory)
-				{
-					memory = conversationBuffer.Memory.TakeLast(4).ToArray();
-				}
-				if (settings.ContextEnabled && settings.ContextMessageLimit > 0 && conversationBuffer.Messages.Count > 0)
-				{
-					chatContextSnapshot = SnapshotFrom(conversationBuffer, text, num, out var located);
-					if (!located)
-					{
-						chatContextSnapshot = null;
-					}
-				}
-			}
-		}
-		ChatContextSnapshot obj = chatContextSnapshot ?? ChatContextSnapshot.Empty;
-		return ChatContextPolicy.Normalize(obj with
-		{
-			Memory = memory,
-			Profile = contactProfile
-		}, num, maxCharacters);
 	}
 
 	public void RecordTranslation(ChatWindowInfo chat, string source, string translation, string direction)
@@ -453,8 +360,13 @@ public sealed class ConversationContextTracker : IDisposable
 		}
 	}
 
-	// OCR of the message column takes ~0.3-0.6 s; give the screen reader room to finish before translating.
-	private static readonly TimeSpan ScreenRefreshBudget = TimeSpan.FromMilliseconds(1500.0);
+	// OCR of the whole message column took 1.3-2.7 s in the 10/2026 logs (3 languages, 150 % DPI): at 1.5 s, 8 of 27
+	// reads made at translation time came too late and the message went out without context. Usually the column is
+	// unchanged since the last background read and no OCR is needed at all.
+	private static readonly TimeSpan ScreenRefreshBudget = TimeSpan.FromMilliseconds(2500.0);
+
+	// WhatsApp's first read after a chat switch finds the message pane (up to 400 nodes) before reading rows.
+	private static readonly TimeSpan WhatsAppRefreshBudget = TimeSpan.FromMilliseconds(900.0);
 
 	private Task RefreshAsync(CancellationToken cancellationToken)
 	{
@@ -628,17 +540,18 @@ public sealed class ConversationContextTracker : IDisposable
 		{
 			return 400;
 		}
-		if (UsesScreen(info.AppId, appSettings))
+		if (UsesScreen(info.AppId))
 		{
 			return TickScreen(info, forced, out read);
+		}
+		// A forced pass (a translation waiting for context) reads WhatsApp even with background reading off: ~40 ms.
+		if (info.AppId == "whatsapp")
+		{
+			return TickWhatsApp(info, forced, out read);
 		}
 		if (backgroundOff)
 		{
 			return 2000;
-		}
-		if (info.AppId == "whatsapp" && appSettings.WhatsAppDeepReadEnabled)
-		{
-			return TickWhatsApp(info, forced, out read);
 		}
 		Stopwatch stopwatch = Stopwatch.StartNew();
 		AutomationElement automationElement = EnsureContainer(info);
@@ -672,7 +585,7 @@ public sealed class ConversationContextTracker : IDisposable
 			_lastChangeUtc = DateTime.UtcNow;
 			_statFull++;
 			AutomationElement children = automationElement.GetUpdatedCache(ChildrenRequest());
-			IReadOnlyList<VisibleMessage> readOnlyList = ReadMessages(children, info, appSettings.AdaptiveSpeakerEnabled, out bool newChat);
+			IReadOnlyList<VisibleMessage> readOnlyList = ReadMessages(children, info, adaptiveSpeakers: true, out bool newChat);
 			_lastSignature = text;
 			_lastFullReadUtc = DateTime.UtcNow;
 			if (readOnlyList.Count > 0 && (newChat || _titleCache.Length == 0))
@@ -699,9 +612,9 @@ public sealed class ConversationContextTracker : IDisposable
 		return (int)Math.Clamp(Math.Max(1500L, elapsedMilliseconds * 3), 1500L, 6000L);
 	}
 
-	internal static bool UsesScreen(string appId, AppSettings settings)
+	internal static bool UsesScreen(string appId)
 	{
-		return appId == "zalo" && settings.ZaloScreenContextEnabled;
+		return appId == "zalo";
 	}
 
 	private static readonly Regex TrailingTime = new Regex("\\s+\\d{1,2}:\\d{2}\\s*$", RegexOptions.Compiled);
@@ -796,7 +709,7 @@ public sealed class ConversationContextTracker : IDisposable
 		return 1500;
 	}
 
-	// Merges a read into the conversation buffers and offers new incoming messages to the pretranslator.
+	// Merges a read into the conversation buffers.
 	private bool Publish(ChatWindowInfo info, IReadOnlyList<VisibleMessage> visible, string title)
 	{
 		if (visible.Count == 0)
@@ -810,18 +723,7 @@ public sealed class ConversationContextTracker : IDisposable
 			}
 			return false;
 		}
-		IReadOnlyList<string> incoming = Merge(info, visible, title, out string contactKey);
-		if (incoming.Count > 0 && contactKey.Length > 0)
-		{
-			try
-			{
-				Pretranslator.Shared.Offer(info, contactKey, incoming);
-			}
-			catch (Exception error)
-			{
-				DiagnosticLog.Error("pretranslate.offer", error);
-			}
-		}
+		Merge(info, visible, title, out string _);
 		return true;
 	}
 

@@ -63,6 +63,10 @@ public sealed class QuickInsertService : IQuickInsertService
 			return QuickInsertResult.Unsupported;
 		}
 		token.ThrowIfCancellationRequested();
+		if (capture.Origin == ChatTextOrigin.DraftCopy)
+		{
+			return await DraftKeys.ReplaceAsync(capture.SurfaceText, replacement, () => ChatWindows.GetForegroundWindow() == capture.Chat.Handle && ChatWindows.IsCurrent(capture.Chat), token, capture.Chat.AppId);
+		}
 		uint originalClipboardSequence = GetClipboardSequenceNumber();
 		PrepareResult prepareResult = await Task.Run(() => Prepare(capture, replacement, token), token);
 		token.ThrowIfCancellationRequested();

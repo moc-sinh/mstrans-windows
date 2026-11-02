@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Cài đặt MSTrans" Icon="Assets/mstrans.ico"
-        Width="570" Height="780" MinWidth="520" MinHeight="600"
+        Width="570" Height="760" MinWidth="520" MinHeight="560"
         Background="{StaticResource PageBrush}" Foreground="{StaticResource InkBrush}"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         SourceInitialized="Window_SourceInitialized" Loaded="Window_Loaded" Closing="Window_Closing">
@@ -16,7 +16,7 @@
 
     <StackPanel Grid.Row="0" Margin="0,0,0,16">
       <TextBlock Text="Cài đặt" FontSize="23" FontWeight="SemiBold" />
-      <TextBlock Text="Ưu tiên ít thao tác, không cướp focus và không bao giờ tự gửi tin."
+      <TextBlock Text="Ít thao tác, không cướp focus và không bao giờ tự gửi tin."
                  Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,5,0,0" />
     </StackPanel>
 
@@ -26,166 +26,110 @@
         <ColumnDefinition Width="8" />
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
-      <Button x:Name="ShortcutTabButton" Grid.Column="0" Content="Trải nghiệm &amp; phím tắt" Click="ShortcutTab_Click" />
+      <Button x:Name="ShortcutTabButton" Grid.Column="0" Content="Dịch" Click="ShortcutTab_Click" />
       <Button x:Name="ConnectionTabButton" Grid.Column="2" Content="Kết nối AI" Click="ConnectionTab_Click" />
     </Grid>
 
     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Margin="0,0,4,2">
         <StackPanel x:Name="ShortcutPanel">
-          <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17" Margin="0,0,0,12">
-           <StackPanel>
-            <TextBlock Text="Dùng phím F để dịch nhanh" FontSize="15" FontWeight="SemiBold"/>
-            <TextBlock Text="F1–F11 dùng riêng được: bỏ tích Ctrl, Alt, Shift, Win rồi chọn phím. F12 được Windows dành riêng. Phím đã đăng ký sẽ dành cho MSTrans đến khi bạn tạm dừng phím tắt hoặc thoát app." TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,10"/>
-            <Button x:Name="FunctionKeysButton" Content="Dùng bộ F1–F4" Click="FunctionKeys_Click" HorizontalAlignment="Left"/>
-            <TextBlock Text="F1: đọc tin · F2: soạn tin · F3: dịch thông minh · F4: quét hội thoại. Bấm Lưu cài đặt để áp dụng; có thể đổi từng phím bên dưới." TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
-           </StackPanel>
-          </Border>
           <Border Background="{StaticResource CardBrush}" BorderBrush="{StaticResource AccentBrush}"
                   BorderThickness="1" CornerRadius="12" Padding="17" Margin="0,0,0,12">
             <StackPanel>
-              <Grid Margin="0,0,0,5">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                <TextBlock Text="Smart Translate · một phím" FontSize="16" FontWeight="SemiBold" />
-                <Border Grid.Column="1" Background="{StaticResource FieldBrush}" CornerRadius="8" Padding="8,3">
-                  <TextBlock Text="KHUYÊN DÙNG" Foreground="{StaticResource AccentBrush}" FontSize="9.5" FontWeight="SemiBold" />
-                </Border>
-              </Grid>
-              <TextBlock Text="Với tin nhận được: dịch sang ngôn ngữ đọc. Trong ô soạn: dịch sang ngôn ngữ gửi. Nếu không nhận diện chắc chắn, MSTrans quay về cách chọn tin an toàn."
-                         Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12" />
-              <CheckBox x:Name="SmartTranslateCheck" Content="Bật Smart Translate" Margin="0,0,0,10"
-                        Checked="SmartEnabledChanged" Unchecked="SmartEnabledChanged" />
-              <TextBlock Text="Tổ hợp phím" FontSize="11" Foreground="{StaticResource MutedBrush}" />
-              <WrapPanel x:Name="SmartModifiersPanel" Margin="0,7,0,10">
-                <CheckBox x:Name="SmartCtrl" Content="Ctrl" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                <CheckBox x:Name="SmartAlt" Content="Alt" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                <CheckBox x:Name="SmartShift" Content="Shift" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                <CheckBox x:Name="SmartWin" Content="Win" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" />
+              <TextBlock Text="Phím tắt" FontSize="15" FontWeight="SemiBold" />
+              <TextBlock Text="Bôi đen tin của đối tác rồi bấm phím Đọc tin. Gõ tin của bạn rồi bấm phím Soạn tin, không cần bôi đen. Bản dịch hiện ngay cạnh tin và không cướp focus."
+                         TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,14" />
+
+              <TextBlock Text="Đọc tin: dịch tin nhận được" FontSize="13" FontWeight="SemiBold" />
+              <WrapPanel Margin="0,7,0,9">
+                <CheckBox x:Name="ReadCtrl" Content="Ctrl" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
+                <CheckBox x:Name="ReadAlt" Content="Alt" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
+                <CheckBox x:Name="ReadShift" Content="Shift" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
+                <CheckBox x:Name="ReadWin" Content="Win" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" />
               </WrapPanel>
-              <Grid x:Name="SmartKeyRow" Margin="0,0,0,12">
+              <Grid Margin="0,0,0,16">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                  <TextBlock x:Name="SmartShortcutPreview" FontWeight="SemiBold" />
-                  <TextBlock Text="Mặc định: Ctrl + Alt + Space" Foreground="{StaticResource MutedBrush}" FontSize="10" Margin="0,2,0,0" />
-                </StackPanel>
-                <Button x:Name="SmartKeyButton" Grid.Column="1" Content="Chọn phím" MinWidth="135"
-                        Click="SmartKeyButton_Click" PreviewKeyDown="KeyButton_PreviewKeyDown"
+                <TextBlock x:Name="ReadShortcutPreview" VerticalAlignment="Center" FontWeight="SemiBold" />
+                <Button x:Name="ReadKeyButton" Grid.Column="1" Content="Chọn phím" MinWidth="135"
+                        Click="ReadKeyButton_Click" PreviewKeyDown="KeyButton_PreviewKeyDown"
                         LostKeyboardFocus="KeyButton_LostKeyboardFocus" />
               </Grid>
-              <CheckBox x:Name="FastReplaceCheck" Content="Tự thay toàn bộ bản nháp khi có thể xác minh an toàn" Margin="0,0,0,5" />
-              <TextBlock Text="Mặc định tắt. Chỉ áp dụng tự động cho toàn bộ bản nháp khi đúng cửa sổ, đúng ô soạn và nội dung chưa đổi. Đoạn bôi đen vẫn cần bấm Thay vào ô chat. Không có thao tác Enter/Send."
-                         Foreground="{StaticResource MutedBrush}" FontSize="10.5" Margin="22,0,0,0" TextWrapping="Wrap" />
+
+              <TextBlock Text="Soạn tin: dịch tin bạn gửi" FontSize="13" FontWeight="SemiBold" />
+              <WrapPanel Margin="0,7,0,9">
+                <CheckBox x:Name="WriteCtrl" Content="Ctrl" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
+                <CheckBox x:Name="WriteAlt" Content="Alt" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
+                <CheckBox x:Name="WriteShift" Content="Shift" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
+                <CheckBox x:Name="WriteWin" Content="Win" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" />
+              </WrapPanel>
+              <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <TextBlock x:Name="WriteShortcutPreview" VerticalAlignment="Center" FontWeight="SemiBold" />
+                <Button x:Name="WriteKeyButton" Grid.Column="1" Content="Chọn phím" MinWidth="135"
+                        Click="WriteKeyButton_Click" PreviewKeyDown="KeyButton_PreviewKeyDown"
+                        LostKeyboardFocus="KeyButton_LostKeyboardFocus" />
+              </Grid>
+
+              <Button x:Name="FunctionKeysButton" Content="Dùng F1 / F2" Click="FunctionKeys_Click" HorizontalAlignment="Left" />
+              <TextBlock Text="F1–F11 dùng riêng được: bỏ tích Ctrl, Alt, Shift, Win rồi chọn phím. F12 do Windows giữ riêng."
+                         TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0" />
             </StackPanel>
           </Border>
 
           <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17" Margin="0,0,0,12">
             <StackPanel>
-              <TextBlock Text="Cửa sổ dịch nhanh" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,5" />
-              <TextBlock Text="Kết quả nằm sát đoạn đang thao tác, không kích hoạt cửa sổ MSTrans và tự ẩn khi bạn chuyển khỏi chat."
-                         Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,0,0,12" />
-              <CheckBox x:Name="QuickTranslateCheck" Content="Dịch nhanh ngay trong app chat" Margin="0,0,0,9" Checked="Experience_Changed" Unchecked="Experience_Changed" />
-              <CheckBox x:Name="SelectionButtonCheck" Content="Hiện chip Dịch cạnh đoạn đang bôi đen" Margin="0,0,0,9" />
-              <CheckBox x:Name="AutoCopyQuickCheck" Content="Tự sao chép kết quả nếu không thay trực tiếp" Margin="0,0,0,12" />
+              <TextBlock Text="Ngôn ngữ" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
               <Grid Margin="0,0,0,12">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                 <StackPanel>
-                  <TextBlock Text="Tin đến →" FontSize="11" Margin="0,0,0,5" />
+                  <TextBlock Text="Tin đến dịch sang" FontSize="11" Margin="0,0,0,5" />
                   <ComboBox x:Name="QuickReadTargetCombo" DisplayMemberPath="Name" SelectedValuePath="Code" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                  <TextBlock Text="Tin đi →" FontSize="11" Margin="0,0,0,5" />
+                  <TextBlock Text="Tin đi dịch sang" FontSize="11" Margin="0,0,0,5" />
                   <ComboBox x:Name="QuickWriteTargetCombo" DisplayMemberPath="Name" SelectedValuePath="Code" />
                 </StackPanel>
               </Grid>
-              <CheckBox x:Name="CompactModeCheck" Content="Mở bảng dịch đầy đủ ở chế độ gọn" />
-            </StackPanel>
-          </Border>
-
-          <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17" Margin="0,0,0,12">
-            <StackPanel>
-              <TextBlock Text="Dịch hội thoại đang hiển thị" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
-              <CheckBox x:Name="ConversationEnabledCheck" Content="Bật phím tắt dịch vùng chat" Margin="0,0,0,9" Checked="Experience_Changed" Unchecked="Experience_Changed"/>
-              <TextBlock Text="Nhấn phím tắt trong Zalo/WhatsApp, kéo vùng chỉ chứa tin nhắn. AI tự nhận diện ngôn ngữ và dịch về tiếng Việt. Ảnh OCR xử lý trên máy. Mặc định Ctrl + Alt + H." TextWrapping="Wrap"
-                         Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,0,0,12"/>
-              <WrapPanel x:Name="ConversationModifiersPanel" Margin="0,0,0,10">
-                <CheckBox x:Name="ConversationCtrl" Content="Ctrl" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0"/>
-                <CheckBox x:Name="ConversationAlt" Content="Alt" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0"/>
-                <CheckBox x:Name="ConversationShift" Content="Shift" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0"/>
-                <CheckBox x:Name="ConversationWin" Content="Win" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged"/>
-              </WrapPanel>
-              <Grid x:Name="ConversationKeyRow"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock x:Name="ConversationShortcutPreview" VerticalAlignment="Center" FontWeight="SemiBold"/>
-                <Button x:Name="ConversationKeyButton" Grid.Column="1" Content="Chọn phím" MinWidth="135" Click="ConversationKeyButton_Click"
-                        PreviewKeyDown="KeyButton_PreviewKeyDown" LostKeyboardFocus="KeyButton_LostKeyboardFocus"/>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="150" /></Grid.ColumnDefinitions>
+                <TextBlock Text="Giọng văn" VerticalAlignment="Center" FontSize="11" />
+                <ComboBox x:Name="ToneSettingCombo" Grid.Column="1" DisplayMemberPath="Name" SelectedValuePath="Code" />
               </Grid>
             </StackPanel>
           </Border>
 
-          <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="0" Margin="0,0,0,12">
-            <Expander Header="Phím riêng cho Đọc tin / Soạn tin (tùy chọn)" Padding="17,14" Foreground="{StaticResource InkBrush}">
-              <StackPanel Margin="0,12,0,2">
-                <TextBlock Text="Giữ hai phím riêng nếu bạn muốn ép hướng dịch thay vì để Smart Translate tự nhận diện."
-                           Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,0,0,14" />
-
-                <TextBlock Text="Đọc tin đến" FontSize="13" FontWeight="SemiBold" />
-                <WrapPanel Margin="0,7,0,9">
-                  <CheckBox x:Name="ReadCtrl" Content="Ctrl" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                  <CheckBox x:Name="ReadAlt" Content="Alt" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                  <CheckBox x:Name="ReadShift" Content="Shift" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                  <CheckBox x:Name="ReadWin" Content="Win" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" />
-                </WrapPanel>
-                <Grid Margin="0,0,0,16">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                  <TextBlock x:Name="ReadShortcutPreview" VerticalAlignment="Center" FontWeight="SemiBold" />
-                  <Button x:Name="ReadKeyButton" Grid.Column="1" Content="Chọn phím" MinWidth="135"
-                          Click="ReadKeyButton_Click" PreviewKeyDown="KeyButton_PreviewKeyDown"
-                          LostKeyboardFocus="KeyButton_LostKeyboardFocus" />
-                </Grid>
-
-                <TextBlock Text="Soạn tin đi" FontSize="13" FontWeight="SemiBold" />
-                <WrapPanel Margin="0,7,0,9">
-                  <CheckBox x:Name="WriteCtrl" Content="Ctrl" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                  <CheckBox x:Name="WriteAlt" Content="Alt" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                  <CheckBox x:Name="WriteShift" Content="Shift" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" Margin="0,0,17,0" />
-                  <CheckBox x:Name="WriteWin" Content="Win" Checked="ShortcutModifierChanged" Unchecked="ShortcutModifierChanged" />
-                </WrapPanel>
-                <Grid>
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                  <TextBlock x:Name="WriteShortcutPreview" VerticalAlignment="Center" FontWeight="SemiBold" />
-                  <Button x:Name="WriteKeyButton" Grid.Column="1" Content="Chọn phím" MinWidth="135"
-                          Click="WriteKeyButton_Click" PreviewKeyDown="KeyButton_PreviewKeyDown"
-                          LostKeyboardFocus="KeyButton_LostKeyboardFocus" />
-                </Grid>
-              </StackPanel>
-            </Expander>
-          </Border>
-
           <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17" Margin="0,0,0,12">
             <StackPanel>
-              <TextBlock Text="Phím dịch lấy tin từ đâu" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-              <RadioButton x:Name="SelectionCaptureRadio" GroupName="CaptureMode"
-                           Content="Đoạn đang bôi đen trong app chat" Margin="0,0,0,7" />
-              <RadioButton x:Name="ClipboardCaptureRadio" GroupName="CaptureMode"
-                           Content="Tin nhắn tôi đã sao chép vào clipboard" Margin="0,0,0,12" />
-              <CheckBox x:Name="AutoTranslateCheck" Content="Tự dịch ngay sau khi lấy tin nhắn" />
+              <TextBlock Text="Khi dịch" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
+              <CheckBox x:Name="SelectionButtonCheck" Content="Hiện chip Dịch khi bôi đen tin bằng chuột" Margin="0,0,0,9" />
+              <CheckBox x:Name="DraftCheck" Content="Phím Soạn tin: không bôi đen thì dịch cả ô soạn" Margin="0,0,0,9" />
+              <CheckBox x:Name="FastReplaceCheck" Content="Dịch xong tự thay vào ô chat" Margin="0,0,0,4" />
+              <TextBlock Text="Giữ nguyên @tag; chỉ thay khi ô chat chưa đổi và bạn đã ngừng gõ. Không bao giờ tự gửi tin. Tắt thì bấm Thay vào ô chat trên bảng dịch."
+                         Foreground="{StaticResource MutedBrush}" FontSize="10.5" Margin="22,0,0,9" TextWrapping="Wrap" />
+              <CheckBox x:Name="AutoCopyQuickCheck" Content="Tự sao chép bản dịch" Margin="0,0,0,9" />
+              <CheckBox x:Name="NumberCheck" Content="Cảnh báo khi số trong bản dịch khác tin gốc" />
             </StackPanel>
           </Border>
 
           <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17" Margin="0,0,0,12">
             <StackPanel>
-              <TextBlock Text="Ngữ cảnh hội thoại" FontSize="15" FontWeight="SemiBold" />
-              <TextBlock Text="Khi app chat cho phép, MSTrans đọc vài tin đang hiển thị ngay trước tin được chọn để dịch đúng đại từ, thuật ngữ và sắc thái."
+              <TextBlock Text="Ngữ cảnh &amp; thuật ngữ" FontSize="15" FontWeight="SemiBold" />
+              <TextBlock Text="Vài tin gần nhất trong khung chat được gửi kèm để dịch đúng xưng hô, đại từ và thuật ngữ. MSTrans không lưu lịch sử chat."
                          Foreground="{StaticResource MutedBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,12" />
-              <CheckBox x:Name="ContextEnabledCheck" Content="Dùng ngữ cảnh khi độ tin cậy đủ cao" Margin="0,0,0,10" Checked="Experience_Changed" Unchecked="Experience_Changed" />
-              <Grid Margin="0,0,0,7">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="130" /></Grid.ColumnDefinitions>
-                <TextBlock Text="Số tin trước tin đang dịch" VerticalAlignment="Center" FontSize="11" />
+              <CheckBox x:Name="ContextEnabledCheck" Content="Gửi kèm ngữ cảnh hội thoại" Margin="0,0,0,9" Checked="Experience_Changed" Unchecked="Experience_Changed" />
+              <Grid Margin="22,0,0,9">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="110" /></Grid.ColumnDefinitions>
+                <TextBlock Text="Số tin gửi kèm" VerticalAlignment="Center" FontSize="11" />
                 <ComboBox x:Name="ContextMessageLimitCombo" Grid.Column="1" />
               </Grid>
-              <TextBlock Text="Chỉ những tin đang hiển thị và đủ tin cậy mới được gửi kèm khi dịch. MSTrans không lưu lịch sử chat vào file cài đặt."
-                         Foreground="{StaticResource MutedBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,12" />
-              <TextBlock Text="Thuật ngữ cá nhân" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,5" />
-              <TextBlock Text="Mỗi dòng: quotation = báo giá. Chỉ ghi một từ/cụm từ nếu muốn giữ nguyên, ví dụ FOB."
+              <CheckBox x:Name="BackgroundCheck" Content="Đọc sẵn khung chat khi bạn ngừng tay" Margin="22,0,0,4" />
+              <TextBlock Text="Bấm dịch nhanh hơn khoảng 1 giây trên Zalo; MSTrans dùng thêm chút CPU lúc bạn không gõ."
+                         Foreground="{StaticResource MutedBrush}" FontSize="10.5" Margin="44,0,0,12" TextWrapping="Wrap" />
+              <CheckBox x:Name="TradeTermsCheck" Content="Thuật ngữ đông lạnh, hoa quả (khoảng 80 mục)" Margin="0,0,0,4" />
+              <TextBlock Text="Container lạnh, IQF, HOSO, GACC, C/O, cửa khẩu, L/C… dịch đúng ngành cả chiều Việt–Trung–Anh. Thêm khoảng 1.500 token mỗi lần dịch; OpenAI dùng lại phần này nên từ lần thứ hai rẻ hơn."
+                         Foreground="{StaticResource MutedBrush}" FontSize="10.5" Margin="22,0,0,12" TextWrapping="Wrap" />
+              <TextBlock Text="Thuật ngữ riêng" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,5" />
+              <TextBlock Text="Mỗi dòng: quotation = báo giá. Chỉ ghi một từ nếu muốn giữ nguyên, ví dụ FOB."
                          Foreground="{StaticResource MutedBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,7" />
               <TextBox x:Name="GlossaryBox" Height="105" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                        TextWrapping="NoWrap" MaxLength="6000" />
@@ -194,47 +138,26 @@
         </StackPanel>
 
         <StackPanel x:Name="ConnectionPanel" Visibility="Collapsed">
-          <TextBlock Text="Chọn cách gọi dịch vụ AI. Bản Windows dùng trực tiếp OpenAI API key nếu bạn muốn cài đặt đơn giản."
-                     Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,15" />
           <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17" Margin="0,0,0,12">
             <StackPanel>
-              <RadioButton x:Name="DirectRadio" GroupName="ConnectionMode" Content="OpenAI API key trên máy này"
-                           Checked="Connection_Checked" FontSize="14" FontWeight="SemiBold" />
-              <TextBlock Text="Mã được Windows mã hóa cho tài khoản đang đăng nhập."
-                         Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="22,6,0,13" />
-              <StackPanel x:Name="DirectFields">
-                <TextBlock Text="OpenAI API key" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" />
-                <PasswordBox x:Name="OpenAiKeyBox" PasswordChanged="Credential_Changed"
-                             ToolTip="Key đã lưu được điền sẵn và che bằng dấu chấm. Chỉ nhập khi muốn thay key." />
-                <TextBlock x:Name="SavedKeyText" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,7,0,0" />
-                <Button x:Name="RemoveKeyButton" Content="Xóa API key đã lưu" Click="RemoveKey_Click"
-                        HorizontalAlignment="Left" FontSize="11" Padding="8,5" MinHeight="28" Margin="0,8,0,0" />
-              </StackPanel>
+              <TextBlock Text="OpenAI API key" FontSize="15" FontWeight="SemiBold" />
+              <TextBlock Text="Key được Windows mã hoá cho tài khoản đang đăng nhập và chỉ gửi tới OpenAI."
+                         Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,5,0,12" TextWrapping="Wrap" />
+              <PasswordBox x:Name="OpenAiKeyBox" PasswordChanged="Credential_Changed"
+                           ToolTip="Key đã lưu được điền sẵn và che bằng dấu chấm. Chỉ nhập khi muốn thay key." />
+              <TextBlock x:Name="SavedKeyText" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,7,0,0" TextWrapping="Wrap" />
+              <Button x:Name="RemoveKeyButton" Content="Xóa API key đã lưu" Click="RemoveKey_Click"
+                      HorizontalAlignment="Left" FontSize="11" Padding="8,5" MinHeight="28" Margin="0,8,0,0" />
             </StackPanel>
           </Border>
-          <Border Background="{StaticResource CardBrush}" CornerRadius="12" Padding="17">
-            <StackPanel>
-              <RadioButton x:Name="GatewayRadio" GroupName="ConnectionMode" Content="Gateway riêng"
-                           Checked="Connection_Checked" FontSize="14" FontWeight="SemiBold" />
-              <TextBlock Text="Dành cho máy chủ HTTPS của bạn hoặc localhost."
-                         Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="22,6,0,13" />
-              <StackPanel x:Name="GatewayFields">
-                <TextBlock Text="URL Gateway" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" />
-                <TextBox x:Name="GatewayUrlBox" Margin="0,0,0,11" TextChanged="Credential_Changed" />
-                <TextBlock Text="Mã truy cập Gateway" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" />
-                <PasswordBox x:Name="GatewayTokenBox" PasswordChanged="Credential_Changed" />
-                <TextBlock x:Name="SavedGatewayTokenText" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,7,0,0" />
-              </StackPanel>
-            </StackPanel>
-          </Border>
-          <WrapPanel Margin="0,14,0,0">
+          <WrapPanel Margin="0,2,0,0">
             <Button x:Name="ConnectionSaveButton" Content="Lưu kết nối AI" Style="{StaticResource AccentButton}"
                     Click="SaveConnection_Click" Margin="0,0,10,7" />
             <Button x:Name="TestConnectionButton" Content="Kiểm tra kết nối" Click="TestConnection_Click" Margin="0,0,0,7" />
           </WrapPanel>
           <TextBlock x:Name="ConnectionStatusText" Foreground="{StaticResource AccentBrush}" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap" />
           <TextBlock Text="API key chỉ cần lưu một lần trên tài khoản Windows này. Đóng app, khởi động lại máy hoặc giải nén bản cập nhật vẫn dùng key đã lưu."
-                     Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,8,0,0" />
+                     Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap" />
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

@@ -123,8 +123,6 @@
             <ComboBox x:Name="ToneCombo" Width="120" SelectionChanged="Tone_SelectionChanged" />
           </StackPanel>
           <StackPanel Grid.Column="2" Orientation="Horizontal">
-            <Button x:Name="RewriteButton" Content="Viết lại"
-                    Click="Rewrite_Click" Margin="0,0,8,0" />
             <Button x:Name="TranslateButton" Content="Dịch tin"
                     Style="{StaticResource AccentButton}" Click="Translate_Click" MinWidth="110" />
           </StackPanel>
@@ -141,8 +139,6 @@
               <TextBlock x:Name="ResultLabel" Text="Bản dịch" FontSize="13" FontWeight="SemiBold" />
               <TextBlock x:Name="DetectedText" Grid.Column="1" Foreground="{StaticResource MutedBrush}"
                          FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center" />
-              <Button x:Name="SuggestButton" Grid.Column="2" Content="Gợi ý trả lời"
-                      Click="Suggest_Click" Padding="9,4" MinHeight="28" FontSize="11" />
             </Grid>
             <TextBox x:Name="ResultBox" Height="95" TextWrapping="Wrap" AcceptsReturn="True"
                      VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
@@ -150,20 +146,6 @@
                      ToolTip="Bạn có thể sửa bản dịch trước khi sao chép." />
           </StackPanel>
         </Border>
-
-        <StackPanel x:Name="ReplyArea" Visibility="Collapsed" Margin="0,0,0,10">
-          <Grid Margin="0,4,0,8">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock Text="Gợi ý trả lời" FontSize="13" FontWeight="SemiBold"
-                       VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="Kiểm tra trước khi gửi" FontSize="11"
-                       Foreground="{StaticResource MutedBrush}" />
-          </Grid>
-          <StackPanel x:Name="ReplyList" />
-        </StackPanel>
 
       </StackPanel>
     </ScrollViewer>

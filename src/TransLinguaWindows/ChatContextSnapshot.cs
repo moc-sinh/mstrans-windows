@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 
 namespace TransLinguaWindows;
 
-public sealed record ChatContextSnapshot(IReadOnlyList<ChatContextMessage> Messages, string Source, string Confidence, bool SpeakerReliable, IReadOnlyList<TranslationMemoryEntry>? Memory = null, ContactProfile? Profile = null)
+public sealed record ChatContextSnapshot(IReadOnlyList<ChatContextMessage> Messages, string Source, string Confidence, bool SpeakerReliable, IReadOnlyList<TranslationMemoryEntry>? Memory = null)
 {
 	public static ChatContextSnapshot Empty { get; } = new ChatContextSnapshot(Array.Empty<ChatContextMessage>(), "none", "none", SpeakerReliable: false);
 
@@ -18,16 +17,5 @@ public sealed record ChatContextSnapshot(IReadOnlyList<ChatContextMessage> Messa
 			}
 			return false;
 		}
-	}
-
-	[CompilerGenerated]
-	private ChatContextSnapshot(ChatContextSnapshot original)
-	{
-		Messages = original.Messages;
-		Source = original.Source;
-		Confidence = original.Confidence;
-		SpeakerReliable = original.SpeakerReliable;
-		Memory = original.Memory;
-		Profile = original.Profile;
 	}
 }

@@ -8,39 +8,21 @@ public static class ChatContextPolicy
 {
 	public const int DefaultMessageLimit = 5;
 
-	public const int EconomyMessageLimit = 5;
-
-	public const int EconomyMaxCharacters = 2000;
-
 	public const int DefaultMaxCharacters = 2600;
 
 	public static int EffectiveMessageLimit(AppSettings settings)
 	{
-		int num = Math.Clamp(settings.ContextMessageLimit, 1, 60);
-		if (!settings.EconomyMode)
-		{
-			return num;
-		}
-		return Math.Min(num, 5);
+		return Math.Clamp(settings.ContextMessageLimit, 1, 60);
 	}
 
 	public static int RequestMessageLimit(AppSettings settings)
 	{
-		if (!settings.EconomyMode)
-		{
-			return settings.ContextMessageLimit;
-		}
-		return Math.Min(settings.ContextMessageLimit, 5);
+		return settings.ContextMessageLimit;
 	}
 
 	public static int EffectiveMaxCharacters(AppSettings settings)
 	{
-		int num = Math.Clamp(Math.Max(settings.ContextMaxCharacters, EffectiveMessageLimit(settings) * 240), 400, 20000);
-		if (!settings.EconomyMode)
-		{
-			return num;
-		}
-		return Math.Min(num, 2000);
+		return Math.Clamp(Math.Max(settings.ContextMaxCharacters, EffectiveMessageLimit(settings) * 240), 400, 20000);
 	}
 
 	public static ChatContextSnapshot Normalize(ChatContextSnapshot? snapshot, int messageLimit, int maxCharacters = 2600)

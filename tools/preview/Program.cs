@@ -49,7 +49,7 @@ static class Preview
         const string vi = "Anh ơi, bên em gửi lại bảng báo giá đã cập nhật trước 4 giờ chiều nay nhé. Giá FOB giữ nguyên 12,5 USD/kg, đơn tối thiểu 2 container.";
         var q = Q(); q.SetState("vi", "", "Đang dịch với ngữ cảnh hội thoại…", busy: true, canEdit: false, canApply: false, "15 tin ngữ cảnh · tin cậy cao · đọc ngầm", showRetry: false, outgoing: false); Shot(q, "popup-1-loading");
         q = Q(); q.SetState("vi", vi, "Đã sao chép · Ctrl+V để dán", busy: false, canEdit: true, canApply: false, "15 tin ngữ cảnh · tin cậy cao · đọc ngầm", false, false); Shot(q, "popup-2-incoming");
-        q = Q(); q.SetState("en", "I'll double-check the quotation and get back to you this afternoon.", "Đã dịch · có thể thay trực tiếp vào ô chat hoặc sao chép.", false, true, true, "12 tin ngữ cảnh · tin cậy cao", false, true); q.SetCheckAvailable(true); Shot(q, "popup-3-outgoing");
+        q = Q(); q.SetState("en", "@Olga Kashparova I'll double-check the quotation and get back to you this afternoon.", "Đã sao chép · bấm Thay vào ô chat để giữ nguyên @tag", false, true, true, "12 tin ngữ cảnh · tin cậy cao", false, true); Shot(q, "popup-3-outgoing");
         q = Q(); q.SetState("vi", "", "OpenAI API key không đúng hoặc đã hết hiệu lực.", false, false, false, "", showRetry: true, outgoing: false); q.ShowSettingsAction(); Shot(q, "popup-4-error-key");
         q = Q(); q.SetState("vi", "", "Không kết nối được. Kiểm tra Internet rồi bấm Thử lại.", false, false, false, "15 tin ngữ cảnh · tin cậy cao", showRetry: true, outgoing: false); Shot(q, "popup-6-error-network");
         q = Q(); q.SetState("vi", vi, "Đã sao chép · Ctrl+V để dán", false, true, false, "15 tin ngữ cảnh · tin cậy cao", false, false); q.SetNote("Số trong bản dịch khác bản gốc: 12,5 → 12.5", true); Shot(q, "popup-5-number-warning");
@@ -76,13 +76,16 @@ static class Preview
             }
         }
         var settings = new AppSettings();
-        var sw = new SettingsWindow(settings, (a, b, c, d) => null);
+        var sw = new SettingsWindow(settings, (a, b) => null);
         ShotWindow(sw, "settings-0-connection");
-        ClickButton(sw, "Trải nghiệm"); sw.UpdateLayout();
+        ClickButton(sw, "Dịch"); sw.UpdateLayout();
         ShotWindow(sw, "settings-1");
         var sv = FindScroll(sw);
         if (sv != null) { for (int i = 2; i <= 5; i++) { sv.ScrollToVerticalOffset((i - 1) * sv.ViewportHeight * 0.9); sw.UpdateLayout(); ShotWindow(sw, "settings-" + i); } }
         sw.Close();
+        // Main window in safe mode: no hotkeys, no tray, no chat-app access.
+        var main = new MainWindow(new AppSettings(), _ => { }, (s, r, t) => System.Threading.Tasks.Task.FromResult(new AssistantResult("", "und", Array.Empty<string>())), createTray: false, safeMode: true);
+        ShotWindow(main, "main-window");
         app.Shutdown();
     }
 }

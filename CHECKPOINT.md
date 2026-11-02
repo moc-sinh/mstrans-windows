@@ -1,6 +1,42 @@
-# MSTrans 1.10 — Checkpoint 26/10/2026
+# MSTrans 1.11 — Checkpoint 02/11/2026
 
 ## Trạng thái
+
+- **Bản 1.11.0 đã đóng gói, chưa cài, chưa commit:** `dist/MSTrans-1.11.0-win-x64.zip` (+ `.sha256`), `SELF-CHECK` 14/14 trên EXE đóng gói. Ghi chú cho người dùng: [DOC-TRUOC-1.11.0.md](DOC-TRUOC-1.11.0.md). Gồm cả 1.10.4. Máy vẫn chạy 1.10.3.
+- 1.11.0, theo nhật ký 26/10–02/11 (197 lần dịch nhanh, 184 yêu cầu AI đều là `translate`):
+  - **Đã gỡ** (mỗi mục 0 lần dùng, hoặc hỏng):
+    - F3 Smart Translate; F4 dịch hội thoại (`ConversationWindow`, `ChatRegionWindow`, phần UIA/CapturePixels của `VisibleConversationCapture`); viết lại / gợi ý trả lời.
+    - Kiểm tra nghĩa (giữ `MeaningCheck.cs`, vì đó là bộ kiểm số trên máy); nhớ theo người (`Contact*`); dịch trước (`Pretranslator*`).
+    - Gateway; Telegram/Messenger; chế độ tiết kiệm; chế độ clipboard; `OptimizationOptions` cùng 17 công tắc (các công tắc đang bật nay luôn bật); `ChatContextCapture` (UIA2 lúc bấm dịch).
+  - **`AppSettings`** chỉ còn các mục đang dùng; file cũ vẫn nạp được, khoá lạ bị bỏ qua.
+  - **Cài đặt** viết lại thành hai thẻ: "Dịch" và "Kết nối AI". **Khay** còn 5 mục.
+  - **Nhóm 1–5 từ bản mobile** nằm ở `TranslationRules.cs`:
+    - Phần chung và `TradeTerms` (~80 thuật ngữ, công tắc `TradeTermsEnabled`) đứng đầu câu lệnh, để cache được.
+    - Luật theo ngôn ngữ đích (`For`): đổi 万/亿 ↔ nghìn/triệu/tỷ; văn phong zh/en/ja/ko; Hán Việt; xưng hô.
+    - `MeaningCheck.Numbers` hiểu 万/萬/亿/億/千, số sát chữ Hán, bỏ số chú thích trong ngoặc.
+  - **Ngữ cảnh:**
+    - `CaptureExclusion` (`WDA_EXCLUDEFROMCAPTURE`) áp cho `PassiveWindow` (popup, chip). `ChatWindows.IsRegionUnobscured` và `ChatScreen.OwnWindowOver` bỏ qua các cửa sổ này, nên Zalo luôn được chụp từ màn hình.
+    - `ScreenRefreshBudget` 1,5 → 2,5 s; WhatsApp có mức riêng 0,9 s. Lượt ép đọc WhatsApp bằng UIA3 kể cả khi tắt đọc ngầm.
+    - Thêm log `context.background.miss`.
+  - **Đã kiểm:**
+    - `tools/draftprobe`: 12 ca phím; `exclude` (1500/1500 → 0/1500); `screen <ảnh>` trên ảnh Zalo thật (khung 396,133 1250x972; OCR 1,9 s); `settings <file>` nạp đúng `settings.json` thật.
+    - `tools/preview`: ảnh Cài đặt, popup, cửa sổ chính.
+  - **API thật** (`draftprobe api <settings.json>`, key người dùng, đã được đồng ý 02/11):
+    - 8/8 câu mẫu đạt: @mention đầu/giữa câu, 2,5 triệu → 250万, 1.2亿 → 120 triệu, 5万 → 50 nghìn tệ, 40斤 → 40 cân (20 kg), Hán Việt, 正关/浦寨, viết tắt, chứng từ.
+    - Đầu vào 2.622–2.793 token; 5/8 lần `cached` = 2.529–2.658 (chỉ trượt ở lần đầu và lần đầu khi đổi ngôn ngữ đích); mỗi câu 1,4–3,9 s.
+  - **Chưa kiểm:** Zalo/WhatsApp thật.
+  - **Còn mã chết vô hại:** khối UIA2 trong `ConversationContextTracker` (`EnsureContainer`… `ReadTitle`); hàm UIA trong `ChatContextAdapter`; `SelectionTranslateService` chế độ dò UIA; nhánh Selection/Draft của `QuickInsertService`.
+- Nguồn từ 84 file / 15.329 dòng (1.10.3) còn 75 file / 13.150 dòng.
+
+## 1.10.4 (gộp vào 1.11.0)
+
+- **Bản 1.10.4 đã đóng gói, chưa cài, chưa commit:** `dist/MSTrans-1.10.4-win-x64.zip` (+ `.sha256`), `SELF-CHECK` 12/12 trên EXE đóng gói. Ghi chú: [DOC-TRUOC-1.10.4.md](DOC-TRUOC-1.10.4.md). Máy vẫn chạy 1.10.3.
+- 1.10.4: phím Soạn tin (F2) không có vùng chọn thì đọc cả ô soạn bằng Ctrl+A, Ctrl+C (`DraftKeys.CopyDraftAsync`, nguồn `ChatTextOrigin.DraftCopy`, công tắc `DraftTranslateEnabled`). "Thay vào ô chat" cho nguồn này chỉ thay phần trước/sau khối @mention (`MentionText.PlanFor` + `DraftKeys.ReplaceAsync`: chọn bằng Shift+mũi tên từ hai đầu ô, chép lại để đối chiếu trước Ctrl+V, đọc lại cả ô sau khi thay). Prompt có luật chép nguyên @mention. WhatsApp: `ReadSelection` trả `Text ""` khi không chọn gì, `ComposerFocused` (UIA3) bỏ qua bước chờ Ctrl+C.
+- Đã kiểm: `tools/draftprobe` (Edge `--app`, hồ sơ tạm, `mock.html` có @mention `contenteditable=false`) 12/12 ca đạt; `uiaprobe wa3 tree` xác nhận ô soạn WhatsApp nằm trong `aid=main`. **Chưa thử trên Zalo/WhatsApp thật.**
+- Lý do (log 26/10–02/11): 144 lần dịch tin đi đều qua bôi đen + F2, 0 lần "Thay vào ô chat", F3 trên Zalo hết giờ 6/6; người dùng dán đè bằng Ctrl+V nên tag thành chữ thường. OpenAI cached=0 trên 184 lần dịch.
+- So sánh bản iPhone/Android và đề xuất cho Windows: [docs/research/04-mobile-vs-windows.md](docs/research/04-mobile-vs-windows.md).
+
+## Trước đó (1.10.3)
 
 - **Bản 1.10.3 đang chạy trên máy** (cài đặt thật, từ 26/10 19:44): `dist/MSTrans-1.10.3-win-x64.zip`, commit 546b01c, `SELF-CHECK` 11/11. Ghi chú: [DOC-TRUOC-1.10.3.md](DOC-TRUOC-1.10.3.md).
 - 1.10.3: Zalo đọc ngữ cảnh từ màn hình (chụp + dò khung theo màu + OCR Tesseract `vie+eng+chi_sim` trên ảnh chữ đen/trắng), không còn hỏi cây UIA của Zalo trong nền hay khi bấm dịch (`ChatScreen.cs`, `ConversationContextTracker.TickScreen`, công tắc `ZaloScreenContextEnabled`). Đọc ngầm Zalo/WhatsApp chỉ khi người dùng rảnh tay 1 s. Bấm dịch: tin đã có trong bộ nhớ thì dùng ngay; đọc ngầm tắt vẫn có ngữ cảnh Zalo bằng một lần OCR (~0,8 s).

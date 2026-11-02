@@ -18,7 +18,21 @@ public static class RuntimeSelfCheck
 		string errorType = null;
 		try
 		{
-			checks["version"] = AppIdentity.DisplayVersion == "1.10.3";
+			checks["version"] = AppIdentity.DisplayVersion == "1.11.0";
+			// @mentions: the block kept in the chat box, the pieces replaced around it, caret stops per piece.
+			checks["mentions"] = MentionText.SelfTest();
+			// Number warning: Chinese 万/亿 and Vietnamese triệu are the same amount; numbers against Chinese characters
+			// count; a unit note in brackets and container codes do not.
+			checks["numbers"] = MeaningCheck.Compare("价格5万一吨", "giá 50 nghìn một tấn").IsEmpty && MeaningCheck.Compare("订500台", "đặt 500 chiếc").IsEmpty && MeaningCheck.Compare("Giá 50 triệu", "价格5000万").IsEmpty && MeaningCheck.Compare("40斤", "40 cân (20 kg)").IsEmpty && MeaningCheck.Compare("giá 2,5 triệu", "price 2.5 million").IsEmpty && !MeaningCheck.Compare("giá 2,5 triệu", "price 25 million").IsEmpty && MeaningCheck.Compare("50千克", "50 kg").IsEmpty && MeaningCheck.Compare("cont CRSU6124767", "container CRSU6124767").IsEmpty;
+			// Rules from the mobile apps: number writing per target, the user's Vietnamese, trade terms in one long fixed prefix.
+			string incoming = Instructions(new AppSettings(), new AssistantRequest("translate", "价格5万", "auto", "vi", "auto", "natural", ChatContextSnapshot.Empty, "incoming"));
+			string outgoing = Instructions(new AppSettings(), new AssistantRequest("translate", "giá 5 triệu", "auto", "zh-Hans", "auto", "natural", ChatContextSnapshot.Empty, "outgoing"));
+			int shared = 0;
+			while (shared < Math.Min(incoming.Length, outgoing.Length) && incoming[shared] == outgoing[shared])
+			{
+				shared++;
+			}
+			checks["prompt_rules"] = incoming.Contains("5万 = 50 nghìn") && incoming.Contains("Hán Việt") && incoming.Contains("chân gà | 鸡爪") && !incoming.Contains("the user's own Vietnamese") && outgoing.Contains("1 triệu = 100万") && outgoing.Contains("the user's own Vietnamese") && shared >= 4000 && !Instructions(new AppSettings { TradeTermsEnabled = false }, new AssistantRequest("translate", "x", "auto", "vi", "auto", "natural", ChatContextSnapshot.Empty, "incoming")).Contains("鸡爪");
 			// Zalo screen reader: message column found by colour, bubbles grouped and sided without the chat app.
 			checks["zalo_screen"] = ChatScreen.SelfTest();
 			// WhatsApp selection: end icons dropped, bounds are the union of line rects; an inline image, a range
@@ -63,7 +77,7 @@ public static class RuntimeSelfCheck
 		{
 			errorType = ex.GetType().Name + "/" + ex.GetBaseException().GetType().Name;
 		}
-		bool flag = errorType == null && checks.Count == 11 && checks.Values.All((bool x) => x);
+		bool flag = errorType == null && checks.Count == 14 && checks.Values.All((bool x) => x);
 		Directory.CreateDirectory(AppDataPaths.RootDirectory);
 		File.WriteAllText(Path.Combine(AppDataPaths.RootDirectory, "self-check.json"), JsonSerializer.Serialize(new
 		{
@@ -78,5 +92,11 @@ public static class RuntimeSelfCheck
 			WriteIndented = true
 		}));
 		return flag;
+	}
+
+	private static string Instructions(AppSettings settings, AssistantRequest request)
+	{
+		using JsonDocument body = JsonDocument.Parse(JsonSerializer.Serialize(AssistantClient.DirectBody(settings, request, stream: true)));
+		return body.RootElement.GetProperty("instructions").GetString() ?? "";
 	}
 }

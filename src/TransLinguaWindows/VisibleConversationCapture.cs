@@ -9,15 +9,12 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Automation;
 using Tesseract;
 
 namespace TransLinguaWindows;
 
 public static class VisibleConversationCapture
 {
-	private static readonly SemaphoreSlim UiaGate = new SemaphoreSlim(1, 1);
-
 	private static readonly SemaphoreSlim OcrGate = new SemaphoreSlim(1, 1);
 
 	private static readonly TimeSpan OcrEngineIdleRelease = TimeSpan.FromMinutes(5.0);
@@ -97,133 +94,12 @@ public static class VisibleConversationCapture
 		}
 	}
 
-	public static byte[] CapturePixels(PixelRect area)
-	{
-		if (area.Width < 60 || area.Height < 30 || (long)area.Width * (long)area.Height > 16000000)
-		{
-			throw new InvalidOperationException("Chọn một vùng có chữ, tối đa 16 triệu điểm ảnh.");
-		}
-		using Bitmap bitmap = new Bitmap(area.Width, area.Height);
-		using (Graphics graphics = Graphics.FromImage(bitmap))
-		{
-			graphics.CopyFromScreen(area.Left, area.Top, 0, 0, bitmap.Size, CopyPixelOperation.SourceCopy);
-		}
-		using MemoryStream memoryStream = new MemoryStream();
-		bitmap.Save(memoryStream, System.Drawing.Imaging.ImageFormat.Png);
-		return memoryStream.ToArray();
-	}
-
-	public static async Task<ConversationSnapshot> ReadAsync(ChatWindowInfo chat, PixelRect area, byte[] pixels, string ocrLanguage, CancellationToken token)
-	{
-		if (!ConversationPolicy.Contains(chat.Bounds, area) || !ChatWindows.IsCurrent(chat))
-		{
-			throw new InvalidOperationException("Cửa sổ chat đã thay đổi. Chọn lại vùng tin nhắn.");
-		}
-		if (await UiaGate.WaitAsync(0, token))
-		{
-			Task<IReadOnlyList<string>> task = Task.Run(delegate
-			{
-				try
-				{
-					return ReadUia(chat, area);
-				}
-				finally
-				{
-					UiaGate.Release();
-				}
-			});
-			try
-			{
-				IReadOnlyList<string> readOnlyList = await task.WaitAsync(TimeSpan.FromMilliseconds(900.0), token);
-				if (readOnlyList.Count > 0 && ChatWindows.GetForegroundWindow() == chat.Handle && ChatWindows.TryBounds(chat.Handle, out var bounds) && bounds == chat.Bounds && pixels.AsSpan().SequenceEqual(CapturePixels(area)))
-				{
-					ConversationPolicy.Validate(readOnlyList);
-					return new ConversationSnapshot(readOnlyList, "Văn bản Windows", 100f);
-				}
-			}
-			catch (TimeoutException)
-			{
-				Observe(task);
-			}
-			catch (OperationCanceledException)
-			{
-				Observe(task);
-				throw;
-			}
-			catch (Exception ex3) when (!(ex3 is InvalidOperationException))
-			{
-				DiagnosticLog.Error("conversation.uia.failed", ex3);
-			}
-		}
-		return await ReadOcrAsync(pixels, ocrLanguage, token);
-	}
-
 	private static void Observe(Task task)
 	{
 		task.ContinueWith(delegate(Task t)
 		{
 			_ = t.Exception;
 		}, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-	}
-
-	public static IReadOnlyList<string> ReadUia(ChatWindowInfo chat, PixelRect area)
-	{
-		return ReadUia(AutomationElement.FromHandle(chat.Handle), area, () => ChatWindows.IsCurrent(chat));
-	}
-
-	public static IReadOnlyList<string> ReadUia(AutomationElement root, PixelRect area, Func<bool> isCurrent)
-	{
-		Stopwatch stopwatch = Stopwatch.StartNew();
-		Queue<AutomationElement> queue = new Queue<AutomationElement>();
-		queue.Enqueue(root);
-		List<(PixelRect, string)> list = new List<(PixelRect, string)>();
-		int num = 0;
-		while (queue.Count > 0)
-		{
-			if (++num > 1600 || stopwatch.ElapsedMilliseconds > 800)
-			{
-				return Array.Empty<string>();
-			}
-			AutomationElement automationElement = queue.Dequeue();
-			AutomationElement.AutomationElementInformation current = automationElement.Current;
-			if (current.IsOffscreen || current.IsPassword)
-			{
-				continue;
-			}
-			System.Windows.Rect boundingRectangle = current.BoundingRectangle;
-			if (boundingRectangle.IsEmpty)
-			{
-				continue;
-			}
-			PixelRect pixelRect = new PixelRect((int)Math.Floor(boundingRectangle.Left), (int)Math.Floor(boundingRectangle.Top), (int)Math.Ceiling(boundingRectangle.Right), (int)Math.Ceiling(boundingRectangle.Bottom));
-			if (pixelRect.Right < area.Left || pixelRect.Left > area.Right || pixelRect.Bottom < area.Top || pixelRect.Top > area.Bottom || current.ControlType == ControlType.Edit)
-			{
-				continue;
-			}
-			if (current.ControlType == ControlType.Text && ConversationPolicy.Contains(area, pixelRect))
-			{
-				string text = current.Name?.Trim();
-				if (!string.IsNullOrWhiteSpace(text))
-				{
-					list.Add((pixelRect, text));
-				}
-				continue;
-			}
-			AutomationElementCollection automationElementCollection = automationElement.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition);
-			if (automationElementCollection.Count + queue.Count > 1600)
-			{
-				return Array.Empty<string>();
-			}
-			foreach (AutomationElement item in automationElementCollection)
-			{
-				queue.Enqueue(item);
-			}
-		}
-		if (!isCurrent())
-		{
-			return Array.Empty<string>();
-		}
-		return list.Distinct().OrderBy(x => x.Item1.Top).ThenBy(x => x.Item1.Left).Select(x => x.Item2).ToArray();
 	}
 
 	public static async Task<ConversationSnapshot> ReadOcrAsync(byte[] pixels, string language, CancellationToken token)

@@ -25,6 +25,7 @@ public class PassiveWindow : Window
 		{
 			nint handle = new WindowInteropHelper(this).Handle;
 			ChatWindows.MakeNonActivating(handle);
+			CaptureExclusion.Apply(this);
 			int value = 2;
 			DwmSetWindowAttribute(handle, 33, ref value, 4);
 			HwndSource.FromHwnd(handle)?.AddHook(delegate(nint h, int m, nint w, nint l, ref bool handled)

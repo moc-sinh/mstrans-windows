@@ -55,7 +55,6 @@ public sealed class QuickResultWindow : PassiveWindow
 		Visibility = Visibility.Collapsed
 	};
 
-	private Button? _check;
 
 	// When there is no translation (error, nothing selected, cancelled) the explanation is the content,
 	// so it is shown at reading size instead of the small muted status line.
@@ -92,8 +91,6 @@ public sealed class QuickResultWindow : PassiveWindow
 	private readonly ProgressBar _progress;
 
 	private readonly WrapPanel _actions;
-
-	public Action? CheckMeaning { get; set; }
 
 	public Action? OpenSettings { get; set; }
 
@@ -215,19 +212,13 @@ public sealed class QuickResultWindow : PassiveWindow
 		_copy = MakeButton("Sao chép", copy, accent: true);
 		_retry = MakeButton("Thử lại", retry, accent: true);
 		_cancel = MakeButton("Hủy", cancel);
-		_check = MakeButton("Kiểm tra nghĩa", delegate
-		{
-			CheckMeaning?.Invoke();
-		});
-		_check.Visibility = Visibility.Collapsed;
 		_settings = MakeButton("Mở cài đặt", delegate
 		{
 			OpenSettings?.Invoke();
 		}, accent: true);
 		_settings.Visibility = Visibility.Collapsed;
 		AutomationProperties.SetName(_settings, "Mở cài đặt MSTrans để sửa kết nối AI");
-		_check.ToolTip = "Dịch ngược bản dịch và báo chỗ lệch số, ngày, giá, cam kết (gọi AI 1 lần).";
-		Button[] array = new Button[6] { _apply, _copy, _check, _settings, _retry, _cancel };
+		Button[] array = new Button[5] { _apply, _copy, _settings, _retry, _cancel };
 		foreach (Button button2 in array)
 		{
 			button2.Margin = new Thickness(0.0, 0.0, 8.0, 0.0);
@@ -279,11 +270,6 @@ public sealed class QuickResultWindow : PassiveWindow
 		_settings.Visibility = Visibility.Collapsed;
 		_note.Text = "";
 		_note.Visibility = Visibility.Collapsed;
-		if (_check != null)
-		{
-			_check.Visibility = Visibility.Collapsed;
-			_check.IsEnabled = true;
-		}
 		_progress.Visibility = ((!busy) ? Visibility.Collapsed : Visibility.Visible);
 		_scroll.Visibility = ((busy || string.IsNullOrWhiteSpace(text)) ? Visibility.Collapsed : Visibility.Visible);
 		_apply.IsEnabled = true;
@@ -310,18 +296,6 @@ public sealed class QuickResultWindow : PassiveWindow
 		{
 			Relayout(growOnly: true);
 			_scroll.ScrollToEnd();
-		}
-	}
-
-	public void SetCheckAvailable(bool visible, bool busy = false)
-	{
-		if (_check != null)
-		{
-			_check.Visibility = ((!visible) ? Visibility.Collapsed : Visibility.Visible);
-			_check.IsEnabled = !busy;
-			_check.Content = (busy ? "Đang kiểm tra…" : "Kiểm tra nghĩa");
-			UpdateActions();
-			Relayout(growOnly: false);
 		}
 	}
 

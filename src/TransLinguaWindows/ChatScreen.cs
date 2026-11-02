@@ -254,8 +254,9 @@ public static class ChatScreen
 		public int Left, Top, Right, Bottom;
 	}
 
-	// Screen pixels when the chat window is in front and nothing (an MSTrans popup included) covers it;
-	// otherwise the window's own content through DWM (PW_RENDERFULLCONTENT). Neither asks the chat app for its UI tree.
+	// Screen pixels when the chat window is in front and nothing covers it (MSTrans's popup and chip do not count: they
+	// are left out of screen captures); otherwise the window's own content through DWM (PW_RENDERFULLCONTENT). Neither
+	// asks the chat app for its UI tree.
 	private static System.Drawing.Bitmap? Capture(ChatWindowInfo chat, out string how)
 	{
 		PixelRect bounds = chat.Bounds;
@@ -309,7 +310,7 @@ public static class ChatScreen
 		bool over = false;
 		EnumWindows(delegate(IntPtr hwnd, IntPtr _)
 		{
-			if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetWindowThreadProcessId(hwnd, out uint pid) != 0 && pid == self && GetWindowRect(hwnd, out NativeRect r) && r.Right > bounds.Left && r.Left < bounds.Right && r.Bottom > bounds.Top && r.Top < bounds.Bottom && r.Right - r.Left > 1)
+			if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && !CaptureExclusion.IsExcluded(hwnd) && GetWindowThreadProcessId(hwnd, out uint pid) != 0 && pid == self && GetWindowRect(hwnd, out NativeRect r) && r.Right > bounds.Left && r.Left < bounds.Right && r.Bottom > bounds.Top && r.Top < bounds.Bottom && r.Right - r.Left > 1)
 			{
 				over = true;
 				return false;

@@ -38,8 +38,6 @@ public partial class MainWindow : Window
 
 		public string Detected = "und";
 
-		public IReadOnlyList<string> Suggestions = Array.Empty<string>();
-
 		public ChatContextSnapshot Context = ChatContextSnapshot.Empty;
 	}
 
@@ -78,12 +76,6 @@ public partial class MainWindow : Window
 		public nint ExtraInfo;
 	}
 
-	private const int ConversationHotkey = 4;
-
-	private bool _conversationHotkeyRegistered;
-
-	private ConversationWindow? _conversationWindow;
-
 	private bool _automationPaused;
 
 	private const int WmHotkey = 786;
@@ -91,8 +83,6 @@ public partial class MainWindow : Window
 	private const int ReadHotkey = 1;
 
 	private const int WriteHotkey = 2;
-
-	private const int SmartHotkey = 3;
 
 	private const uint InputKeyboard = 1u;
 
@@ -134,8 +124,6 @@ public partial class MainWindow : Window
 	private readonly IQuickDesktop _quickDesktop;
 
 	private readonly IQuickInsertService _quickInsert;
-
-	private readonly SemaphoreSlim _smartProbeGate = new SemaphoreSlim(1, 1);
 
 	// Separate from the context tracker's reader, which runs on its own schedule.
 	private readonly WhatsAppWebReader _whatsAppSelection = new WhatsAppWebReader();
@@ -194,8 +182,6 @@ public partial class MainWindow : Window
 
 	private bool _writeHotkeyRegistered;
 
-	private bool _smartHotkeyRegistered;
-
 	private nint _returnWindow;
 
 	private uint _returnProcess;
@@ -203,10 +189,6 @@ public partial class MainWindow : Window
 	private string _detectedLanguage = "und";
 
 	private CancellationTokenSource? _requestCancellation;
-
-	private CancellationTokenSource? _meaningCancellation;
-
-	private bool ConversationBusy => _conversationWindow?.Busy ?? false;
 
 	private DraftSession CurrentSession
 	{
@@ -236,7 +218,6 @@ public partial class MainWindow : Window
 					_quickCancellation?.Cancel();
 				}, DismissQuick)
 				{
-					CheckMeaning = CheckQuickMeaning,
 					OpenSettings = delegate
 					{
 						DismissQuick();
@@ -254,131 +235,12 @@ public partial class MainWindow : Window
 
 	private string? RegisterAllBindings(AppSettings candidate)
 	{
-		if (candidate.ConversationTranslateEnabled)
-		{
-			if (!candidate.ConversationShortcut.TryGetNative(out uint modifiers, out uint virtualKey, out string error))
-			{
-				return "Dịch hội thoại: " + error;
-			}
-			ShortcutBinding[] first = new ShortcutBinding[2] { candidate.ReadShortcut, candidate.WriteShortcut };
-			IEnumerable<ShortcutBinding> second;
-			if (candidate.SmartTranslateEnabled)
-			{
-				IEnumerable<ShortcutBinding> enumerable = new ShortcutBinding[1] { candidate.SmartShortcut };
-				second = enumerable;
-			}
-			else
-			{
-				IEnumerable<ShortcutBinding> enumerable = Array.Empty<ShortcutBinding>();
-				second = enumerable;
-			}
-			foreach (ShortcutBinding item in first.Concat(second))
-			{
-				if (item.TryGetNative(out uint modifiers2, out uint virtualKey2, out string _) && modifiers == modifiers2 && virtualKey == virtualKey2)
-				{
-					return "Dịch hội thoại cần một phím tắt riêng, khác Smart / Đọc / Soạn.";
-				}
-			}
-		}
 		if (_automationPaused)
 		{
 			UnregisterBindings();
 			return null;
 		}
-		string text = RegisterBindings(candidate.ReadShortcut, candidate.WriteShortcut, candidate.SmartShortcut, candidate.SmartTranslateEnabled);
-		if (candidate.ConversationTranslateEnabled)
-		{
-			candidate.ConversationShortcut.TryGetNative(out uint modifiers3, out uint virtualKey3, out string _);
-			_conversationHotkeyRegistered = RegisterHotKey(new WindowInteropHelper(this).Handle, 4, modifiers3, virtualKey3);
-			if (!_conversationHotkeyRegistered)
-			{
-				return ((text == null) ? "" : (text + " ")) + "Phím dịch hội thoại " + candidate.ConversationShortcut.Display + " đang được app khác sử dụng.";
-			}
-		}
-		return text;
-	}
-
-	private async Task OpenConversationAsync(ChatWindowInfo chat)
-	{
-		if (_safeMode || _automationPaused || ConversationBusy || _quickBusy || _quickApplying || _busy || _capturing || _settingsOpen)
-		{
-			return;
-		}
-		if (!_settings.IsConfigured)
-		{
-			ShowWindow();
-			OpenSettings();
-			return;
-		}
-		DismissQuick();
-		_conversationWindow?.Close();
-		Hide();
-		ConversationWindow panel = new ConversationWindow(_settings, async delegate(ConversationWindow owner, string language, CancellationToken token)
-		{
-			owner.Hide();
-			try
-			{
-				if (!ChatWindows.TryGet(chat.Handle, out ChatWindowInfo current) || !ChatWindows.IsCurrent(chat))
-				{
-					throw new InvalidOperationException("Cửa sổ chat không còn mở. Quay lại chat rồi dùng phím tắt.");
-				}
-				if (!SetForegroundWindow(chat.Handle))
-				{
-					throw new InvalidOperationException("Windows chưa cho trở lại app chat. Alt + Tab về chat rồi dùng phím tắt.");
-				}
-				await Task.Delay(140, token);
-				if (GetForegroundWindow() != chat.Handle)
-				{
-					throw new InvalidOperationException("Bạn đã chuyển app. Quay lại chat rồi thử lại.");
-				}
-				ChatRegionWindow selector = new ChatRegionWindow(current);
-				using (token.Register(delegate
-				{
-					selector.Dispatcher.BeginInvoke((Action)delegate
-					{
-						selector.Close();
-					});
-				}))
-				{
-					if (selector.ShowDialog() == true)
-					{
-						PixelRect? selectedArea = selector.SelectedArea;
-						if (selectedArea.HasValue)
-						{
-							PixelRect area = selectedArea.GetValueOrDefault();
-							token.ThrowIfCancellationRequested();
-							SetForegroundWindow(chat.Handle);
-							await Task.Delay(140, token);
-							if (GetForegroundWindow() != chat.Handle || !ChatWindows.IsCurrent(chat) || !ChatWindows.TryBounds(chat.Handle, out var bounds) || bounds != current.Bounds || !ChatWindows.IsRegionUnobscured(current, area))
-							{
-								throw new InvalidOperationException("Cửa sổ đã đổi sau khi chọn vùng. Chọn lại để đọc đúng tin nhắn.");
-							}
-							byte[] pixels = VisibleConversationCapture.CapturePixels(area);
-							return await VisibleConversationCapture.ReadAsync(current, area, pixels, language, token);
-						}
-					}
-					return (ConversationSnapshot?)null;
-				}
-			}
-			finally
-			{
-				if (!token.IsCancellationRequested && !_exiting)
-				{
-					owner.Show();
-					owner.Activate();
-				}
-			}
-		});
-		_conversationWindow = panel;
-		panel.Closed += delegate
-		{
-			if (_conversationWindow == panel)
-			{
-				_conversationWindow = null;
-			}
-		};
-		panel.Show();
-		await panel.CaptureAndTranslateAsync();
+		return RegisterBindings(candidate.ReadShortcut, candidate.WriteShortcut);
 	}
 
 	private void SetAutomationPaused(bool paused)
@@ -389,11 +251,8 @@ public partial class MainWindow : Window
 			UnregisterBindings();
 			DismissQuick();
 			_selectionService?.Hide();
-			_conversationWindow?.Close();
 			ConversationContextTracker.Shared.Clear();
 			TranslationCache.Shared.Clear();
-			Pretranslator.Shared.Clear();
-			ContactMemory.Shared.ClearPending();
 			Status("Đã tạm dừng phím tắt và chip Dịch trong phiên này. Bảng dịch thủ công vẫn dùng được.");
 		}
 		else if (!_safeMode)
@@ -510,10 +369,6 @@ public partial class MainWindow : Window
 				}
 			});
 		});
-		contextMenuStrip.Items.Add("Thoát", null, delegate
-		{
-			base.Dispatcher.Invoke(ExitApp);
-		});
 		ToolStripMenuItem pause = new ToolStripMenuItem("Tạm dừng phím tắt / chip Dịch (phiên này)")
 		{
 			CheckOnClick = true
@@ -525,94 +380,21 @@ public partial class MainWindow : Window
 				SetAutomationPaused(pause.Checked);
 			});
 		};
-		contextMenuStrip.Items.Insert(2, pause);
-		ToolStripMenuItem toolStripMenuItem = new ToolStripMenuItem("Tối ưu & chi phí (bật/tắt)");
-		List<(ToolStripMenuItem Item, OptimizationOptions.Option Option)> optionItems = new List<(ToolStripMenuItem, OptimizationOptions.Option)>();
-		ToolStripMenuItem costLine = new ToolStripMenuItem("")
-		{
-			Enabled = false
-		};
-		toolStripMenuItem.DropDownItems.Add(costLine);
-		toolStripMenuItem.DropDownItems.Add(new ToolStripSeparator());
-		foreach (OptimizationOptions.Option option in OptimizationOptions.All.Where((OptimizationOptions.Option x) => x.InTray))
-		{
-			ToolStripMenuItem toolStripMenuItem2 = new ToolStripMenuItem(option.Label)
-			{
-				ToolTipText = option.Cost
-			};
-			toolStripMenuItem2.Click += delegate
-			{
-				base.Dispatcher.Invoke(delegate
-				{
-					SetOptimization(option, !option.Get(_settings), "tray_" + option.Key);
-				});
-			};
-			toolStripMenuItem.DropDownItems.Add(toolStripMenuItem2);
-			optionItems.Add((toolStripMenuItem2, option));
-		}
-		contextMenuStrip.Items.Insert(3, toolStripMenuItem);
-		contextMenuStrip.Items.Insert(4, new ToolStripMenuItem("Xoá ngữ cảnh đã đọc", null, delegate
+		contextMenuStrip.Items.Add(pause);
+		contextMenuStrip.Items.Add("Xoá ngữ cảnh đã đọc", null, delegate
 		{
 			base.Dispatcher.Invoke(delegate
 			{
 				ConversationContextTracker.Shared.Clear();
 				TranslationCache.Shared.Clear();
-				Pretranslator.Shared.Clear();
-				ContactMemory.Shared.ClearPending();
 				Status("Đã xoá ngữ cảnh hội thoại đã đọc ngầm và các bản dịch lưu tạm.");
 			});
-		}));
-		ToolStripMenuItem toolStripMenuItem3 = new ToolStripMenuItem("Nhớ theo người & dịch trước");
-		ToolStripMenuItem currentChat = new ToolStripMenuItem("Chưa nhận ra cuộc chat")
-		{
-			Enabled = false
-		};
-		ToolStripMenuItem contactMemory = new ToolStripMenuItem("Nhớ dài hạn theo từng người (lưu mã hoá)");
-		contactMemory.Click += delegate
-		{
-			base.Dispatcher.Invoke(ToggleContactMemory);
-		};
-		ToolStripMenuItem forgetContact = new ToolStripMenuItem("Quên người đang chat", null, delegate
-		{
-			base.Dispatcher.Invoke(ForgetCurrentContact);
 		});
-		ToolStripMenuItem value = new ToolStripMenuItem("Xoá toàn bộ trí nhớ dài hạn", null, delegate
+		contextMenuStrip.Items.Add(new ToolStripSeparator());
+		contextMenuStrip.Items.Add("Thoát", null, delegate
 		{
-			base.Dispatcher.Invoke(ForgetAllContacts);
+			base.Dispatcher.Invoke(ExitApp);
 		});
-		ToolStripMenuItem pretranslate = new ToolStripMenuItem("Dịch trước tin đến của chat này");
-		pretranslate.Click += delegate
-		{
-			base.Dispatcher.Invoke(TogglePretranslateCurrent);
-		};
-		toolStripMenuItem3.DropDownItems.Add(currentChat);
-		toolStripMenuItem3.DropDownItems.Add(new ToolStripSeparator());
-		toolStripMenuItem3.DropDownItems.Add(contactMemory);
-		toolStripMenuItem3.DropDownItems.Add(forgetContact);
-		toolStripMenuItem3.DropDownItems.Add(value);
-		toolStripMenuItem3.DropDownItems.Add(new ToolStripSeparator());
-		toolStripMenuItem3.DropDownItems.Add(pretranslate);
-		contextMenuStrip.Items.Insert(5, toolStripMenuItem3);
-		contextMenuStrip.Items.Insert(contextMenuStrip.Items.Count - 1, new ToolStripSeparator());
-		contextMenuStrip.Opening += delegate
-		{
-			foreach (var item3 in optionItems)
-			{
-				ToolStripMenuItem item = item3.Item;
-				OptimizationOptions.Option item2 = item3.Option;
-				item.Checked = item2.Get(_settings);
-			}
-			costLine.Text = OptimizationOptions.CostSummary(_settings);
-			ConversationContextTracker.ChatContact lastContact = ConversationContextTracker.Shared.LastContact;
-			string text = (((object)lastContact == null) ? "" : MenuTitle(lastContact.Title));
-			currentChat.Text = ((text.Length > 0) ? ("Đang chat: " + text) : "Chưa nhận ra tên cuộc chat (mở chat Zalo/WhatsApp trước)");
-			contactMemory.Checked = _settings.ContactMemoryEnabled;
-			forgetContact.Enabled = (object)lastContact != null;
-			forgetContact.Text = ((text.Length > 0) ? ("Quên người đang chat: " + text) : "Quên người đang chat");
-			pretranslate.Enabled = (object)lastContact != null && _settings.BackgroundContextEnabled && _settings.ContextEnabled;
-			pretranslate.Checked = (object)lastContact != null && (_settings.PretranslateChats ?? new List<string>()).Contains(lastContact.Key);
-			pretranslate.Text = ((text.Length > 0) ? ("Dịch trước tin đến: " + text) : "Dịch trước tin đến của chat này");
-		};
 		NotifyIcon notifyIcon = new NotifyIcon();
 		notifyIcon.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath) ?? SystemIcons.Information;
 		notifyIcon.Text = "MSTrans - dịch tin nhắn";
@@ -623,16 +405,6 @@ public partial class MainWindow : Window
 			base.Dispatcher.Invoke(ShowWindowManually);
 		};
 		return notifyIcon;
-	}
-
-	private static string MenuTitle(string title)
-	{
-		string text = (title ?? "").Replace("&", "&&").Trim();
-		if (text.Length <= 32)
-		{
-			return text;
-		}
-		return text.Substring(0, 31) + "…";
 	}
 
 	private void SaveSettingsFrom(string source)
@@ -647,40 +419,13 @@ public partial class MainWindow : Window
 		}
 	}
 
-	private void SetOptimization(OptimizationOptions.Option option, bool value, string source)
+	private void ApplySettingsSideEffects()
 	{
-		if (option.Get(_settings) != value)
-		{
-			option.Set(_settings, value);
-			ApplyOptimizationSideEffects();
-			SaveSettingsFrom(source);
-			string text = (value ? "Đã bật: " : "Đã tắt: ") + option.Label;
-			Status((option.Key == "economy" && value) ? (text + " · tối đa 5 tin ngữ cảnh, không gọi thêm AI ngoài lượt dịch.") : (text + " · " + option.Cost));
-		}
-	}
-
-	private void ApplyOptimizationSideEffects()
-	{
-		ChatWindows.ExtraAppsEnabled = _settings.ExtraChatAppsEnabled;
-		if (!_settings.BackgroundContextEnabled)
+		if (!_settings.BackgroundContextEnabled || !_settings.ContextEnabled)
 		{
 			ConversationContextTracker.Shared.Clear();
-			Pretranslator.Shared.Clear();
-		}
-		if (!_settings.ResultCacheEnabled)
-		{
-			TranslationCache.Shared.Clear();
-		}
-		if (_settings.EconomyMode || !_settings.ContactMemoryEnabled)
-		{
-			ContactMemory.Shared.ClearPending();
-		}
-		if (_settings.EconomyMode)
-		{
-			Pretranslator.Shared.Clear();
 		}
 	}
-
 	private void ApplyQuickChecks(string source, string translation, bool read)
 	{
 		if (_settings.NumberCheckEnabled)
@@ -691,124 +436,6 @@ public partial class MainWindow : Window
 				QuickWindow.SetNote(text, warning: true);
 				DiagnosticLog.Info("quick.numbers", "mismatch=true direction=" + (read ? "incoming" : "outgoing"));
 			}
-		}
-		bool flag = !read && _settings.MeaningCheckEnabled && _settings.ConnectionMode != "gateway" && !string.IsNullOrWhiteSpace(translation);
-		QuickWindow.SetCheckAvailable(flag);
-		if (flag && _settings.UseMeaningCheckAuto)
-		{
-			CheckQuickMeaning();
-		}
-	}
-
-	private async void CheckQuickMeaning()
-	{
-		string text = _quickSourceText ?? "";
-		string translation = _quickText;
-		if (_quickBusy || string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(translation))
-		{
-			return;
-		}
-		_meaningCancellation?.Cancel();
-		CancellationTokenSource cancellation = (_meaningCancellation = new CancellationTokenSource());
-		QuickWindow.SetCheckAvailable(visible: true, busy: true);
-		QuickWindow.SetNote("Đang dịch ngược để kiểm tra nghĩa…", warning: false);
-		try
-		{
-			MeaningCheckResult meaningCheckResult = await AssistantClient.CheckMeaningAsync(_settings.Clone(), text, translation, cancellation.Token);
-			if (!cancellation.IsCancellationRequested && !(_quickText != translation))
-			{
-				string text2 = (string.IsNullOrWhiteSpace(meaningCheckResult.BackTranslation) ? "" : (" Dịch ngược: “" + meaningCheckResult.BackTranslation + "”"));
-				QuickWindow.SetNote(meaningCheckResult.Ok ? ("✓ Nghĩa khớp với tin gốc." + text2) : ("⚠ " + string.Join(" · ", meaningCheckResult.Issues.DefaultIfEmpty("Có thể lệch nghĩa, xem bản dịch ngược.")) + text2), !meaningCheckResult.Ok);
-				QuickWindow.SetCheckAvailable(visible: true);
-			}
-		}
-		catch (OperationCanceledException)
-		{
-			if (_quickText == translation)
-			{
-				QuickWindow.SetNote(null, warning: false);
-				QuickWindow.SetCheckAvailable(visible: true);
-			}
-		}
-		catch (Exception ex2)
-		{
-			DiagnosticLog.Error("meaning.failed", ex2);
-			if (_quickText == translation)
-			{
-				QuickWindow.SetNote((ex2 is HttpRequestException) ? "Không kết nối được để kiểm tra nghĩa." : ex2.Message, warning: true);
-				QuickWindow.SetCheckAvailable(visible: true);
-			}
-		}
-	}
-
-	private void ToggleContactMemory()
-	{
-		if (!_settings.ContactMemoryEnabled)
-		{
-			if (System.Windows.MessageBox.Show("Bật nhớ dài hạn theo từng người?\n\n• MSTrans sẽ ghi một ghi chú ngắn cho mỗi người chat (cách xưng hô, tên, thuật ngữ, vài thông tin đã nói rõ) để lần dịch sau nhất quán hơn.\n• Ghi chú được tóm tắt từ chính các tin bạn đã dịch (gửi thêm một yêu cầu nhỏ tới OpenAI sau khoảng 6 lượt dịch) và lưu trên máy này, mã hoá theo tài khoản Windows, tự xoá sau 90 ngày không dùng.\n• Không lưu số điện thoại, số tài khoản, mã OTP, mật khẩu.\n• Có thể \"Quên người đang chat\" hoặc \"Xoá toàn bộ\" bất cứ lúc nào.\n\nChỉ hoạt động với kết nối OpenAI trực tiếp và khi bật đọc ngầm ngữ cảnh.", "MSTrans · Nhớ theo người", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-			{
-				_settings.ContactMemoryEnabled = true;
-				SaveSettingsFrom("tray_contact_memory");
-				Status((_settings.ConnectionMode == "gateway") ? "Đã bật nhớ theo người, nhưng tính năng chỉ chạy với kết nối OpenAI trực tiếp." : "Đã bật nhớ dài hạn theo từng người (lưu mã hoá trên máy).");
-			}
-		}
-		else
-		{
-			_settings.ContactMemoryEnabled = false;
-			ContactMemory.Shared.ClearPending();
-			SaveSettingsFrom("tray_contact_memory");
-			Status("Đã tắt nhớ theo người. Ghi chú đã lưu vẫn giữ (mã hoá); dùng \"Xoá toàn bộ trí nhớ dài hạn\" nếu muốn xoá.");
-		}
-	}
-
-	private void ForgetCurrentContact()
-	{
-		ConversationContextTracker.ChatContact lastContact = ConversationContextTracker.Shared.LastContact;
-		if ((object)lastContact == null)
-		{
-			Status("Chưa nhận ra cuộc chat nào để quên.");
-			return;
-		}
-		bool flag = ContactMemory.Shared.Delete(lastContact.Key);
-		Status(flag ? "Đã xoá trí nhớ dài hạn của người đang chat." : "Người đang chat chưa có trí nhớ dài hạn nào.");
-	}
-
-	private void ForgetAllContacts()
-	{
-		if (System.Windows.MessageBox.Show("Xoá toàn bộ ghi chú dài hạn của mọi người chat trên máy này?", "MSTrans · Nhớ theo người", MessageBoxButton.YesNo, MessageBoxImage.Exclamation) == MessageBoxResult.Yes)
-		{
-			int value = ContactMemory.Shared.DeleteAll();
-			Status($"Đã xoá {value} ghi chú dài hạn.");
-		}
-	}
-
-	private void TogglePretranslateCurrent()
-	{
-		ConversationContextTracker.ChatContact lastContact = ConversationContextTracker.Shared.LastContact;
-		if ((object)lastContact == null)
-		{
-			Status("Chưa nhận ra tên cuộc chat. Mở cuộc chat Zalo/WhatsApp rồi thử lại.");
-			return;
-		}
-		List<string> list = (_settings.PretranslateChats ?? new List<string>()).ToList();
-		if (list.Contains(lastContact.Key))
-		{
-			list.Remove(lastContact.Key);
-			Pretranslator.Shared.Forget(lastContact.Key);
-			_settings.PretranslateChats = list;
-			SaveSettingsFrom("tray_pretranslate");
-			Status("Đã tắt dịch trước tin đến cho chat này.");
-		}
-		else if (list.Count >= 50)
-		{
-			Status("Đã bật dịch trước cho 50 chat; tắt bớt chat khác trước.");
-		}
-		else
-		{
-			list.Add(lastContact.Key);
-			_settings.PretranslateChats = list;
-			SaveSettingsFrom("tray_pretranslate");
-			Status("Đã bật dịch trước tin đến cho chat này · mỗi tin mới đến sẽ được gửi dịch ngay (tối đa 15 tin/phút).");
 		}
 	}
 
@@ -837,7 +464,7 @@ public partial class MainWindow : Window
 		IL_00cb:
 		ChatWindows.FitWindow(this, _settings.CompactMode ? 450 : 510, _settings.CompactMode ? 500 : 560);
 		RefreshShortcutHints();
-		Status(_safeMode ? "Chế độ an toàn · automation và phím tắt tạm dừng trong phiên này." : (_hotkeyError ?? ((!_settings.IsConfigured) ? "Mở Cài đặt → Kết nối AI để nhập OpenAI API key." : (_settings.SmartTranslateEnabled ? ("Smart Translate sẵn sàng · " + _settings.SmartShortcut.Display) : "Đã cấu hình AI. Chọn một tin nhắn trong app chat và nhấn phím tắt."))));
+		Status(_safeMode ? "Chế độ an toàn · automation và phím tắt tạm dừng trong phiên này." : (_hotkeyError ?? ((!_settings.IsConfigured) ? "Mở Cài đặt → Kết nối AI để nhập OpenAI API key." : ("Sẵn sàng · " + _settings.ReadShortcut.Display + " đọc tin, " + _settings.WriteShortcut.Display + " soạn tin."))));
 		string loadNotice = SettingsStore.LoadNotice;
 		if (loadNotice != null)
 		{
@@ -857,20 +484,15 @@ public partial class MainWindow : Window
 			return;
 		}
 		_hotkeyError = RegisterAllBindings(_settings);
-		ChatWindows.ExtraAppsEnabled = _settings.ExtraChatAppsEnabled;
 		if (!_createCompanion)
 		{
 			return;
 		}
 		_selectionService = new SelectionTranslateService(() => _settings, delegate
 		{
-			if (!_automationPaused && !_busy && !_capturing && !_quickBusy && !_quickApplying && !_settingsOpen && !_exiting && !ConversationBusy)
+			if (!_automationPaused && !_busy && !_capturing && !_quickBusy && !_quickApplying && !_settingsOpen && !_exiting)
 			{
-				ConversationWindow conversationWindow = _conversationWindow;
-				if (conversationWindow == null || !conversationWindow.IsVisible)
-				{
-					return !(_quickWindow?.IsVisible ?? false);
-				}
+				return !(_quickWindow?.IsVisible ?? false);
 			}
 			return false;
 		}, delegate(ChatTextCapture selection)
@@ -885,8 +507,6 @@ public partial class MainWindow : Window
 		{
 			AssistantClient.WarmUp(_settings);
 		});
-		ContactMemory.Shared.Start(() => _settings, AssistantClient.UpdateContactProfileAsync);
-		Pretranslator.Shared.Start(() => _settings, () => !_automationPaused && !_exiting && !_settingsOpen, ConversationContextTracker.Shared.ContextBefore);
 	}
 
 	private nint WindowMessageHook(nint window, int message, nint wParam, nint lParam, ref bool handled)
@@ -909,7 +529,7 @@ public partial class MainWindow : Window
 		{
 			return IntPtr.Zero;
 		}
-		if (_quickBusy || _quickApplying || ConversationBusy)
+		if (_quickBusy || _quickApplying)
 		{
 			return IntPtr.Zero;
 		}
@@ -930,34 +550,7 @@ public partial class MainWindow : Window
 		BackButton.Content = ((_returnWindow == IntPtr.Zero) ? "Sao chép & thu gọn" : (((object)_attachedChat == null) ? "Sao chép & trở lại chat" : ("Sao chép & trở lại " + _attachedChat.Label)));
 		nint num = wParam;
 		int num2 = ((IntPtr)num).ToInt32();
-		if (num2 == 4)
-		{
-			if (_settings.ConversationTranslateEnabled && (object)_attachedChat != null)
-			{
-				OpenConversationAsync(_attachedChat);
-			}
-			else
-			{
-				ShowWindow();
-				Status("Đặt Zalo hoặc WhatsApp phía trước rồi nhấn phím dịch hội thoại.");
-			}
-			return IntPtr.Zero;
-		}
-		_conversationWindow?.Close();
-		if (num2 == 3)
-		{
-			if (_settings.SmartTranslateEnabled && _settings.QuickTranslateEnabled && (object)_attachedChat != null)
-			{
-				TranslateSmartAsync(_attachedChat);
-			}
-			else
-			{
-				ShowWindow();
-				Status(((object)_attachedChat == null) ? "Smart Translate hoạt động khi Zalo hoặc WhatsApp đang ở phía trước." : "Bật Dịch nhanh trong Cài đặt để dùng Smart Translate.");
-			}
-			return IntPtr.Zero;
-		}
-		if (_settings.QuickTranslateEnabled && (object)_attachedChat != null)
+		if ((object)_attachedChat != null)
 		{
 			TranslateQuickAsync(_attachedChat, num2 == 1);
 			return IntPtr.Zero;
@@ -987,21 +580,11 @@ public partial class MainWindow : Window
 		{
 			UnregisterHotKey(handle, 2);
 		}
-		if (_smartHotkeyRegistered)
-		{
-			UnregisterHotKey(handle, 3);
-		}
-		if (_conversationHotkeyRegistered)
-		{
-			UnregisterHotKey(handle, 4);
-		}
-		_conversationHotkeyRegistered = false;
 		_readHotkeyRegistered = false;
 		_writeHotkeyRegistered = false;
-		_smartHotkeyRegistered = false;
 	}
 
-	private string? RegisterBindings(ShortcutBinding read, ShortcutBinding write, ShortcutBinding smart, bool smartEnabled)
+	private string? RegisterBindings(ShortcutBinding read, ShortcutBinding write)
 	{
 		UnregisterBindings();
 		if (!read.TryGetNative(out uint modifiers, out uint virtualKey, out string error))
@@ -1012,24 +595,13 @@ public partial class MainWindow : Window
 		{
 			return "Phím soạn tin: " + error2;
 		}
-		uint modifiers3 = 0u;
-		uint virtualKey3 = 0u;
-		if (smartEnabled && !smart.TryGetNative(out modifiers3, out virtualKey3, out string error3))
-		{
-			return "Smart Translate: " + error3;
-		}
 		if (modifiers == modifiers2 && virtualKey == virtualKey2)
 		{
 			return "Phím Đọc tin và Soạn tin cần khác nhau.";
 		}
-		if (smartEnabled && ((modifiers3 == modifiers && virtualKey3 == virtualKey) || (modifiers3 == modifiers2 && virtualKey3 == virtualKey2)))
-		{
-			return "Smart Translate cần một tổ hợp phím riêng.";
-		}
 		nint handle = new WindowInteropHelper(this).Handle;
 		_readHotkeyRegistered = RegisterHotKey(handle, 1, modifiers, virtualKey);
 		_writeHotkeyRegistered = RegisterHotKey(handle, 2, modifiers2, virtualKey2);
-		_smartHotkeyRegistered = smartEnabled && RegisterHotKey(handle, 3, modifiers3, virtualKey3);
 		List<string> list = new List<string>();
 		if (!_readHotkeyRegistered)
 		{
@@ -1038,10 +610,6 @@ public partial class MainWindow : Window
 		if (!_writeHotkeyRegistered)
 		{
 			list.Add(write.Display);
-		}
-		if (smartEnabled && !_smartHotkeyRegistered)
-		{
-			list.Add(smart.Display + " (Smart)");
 		}
 		if (list.Count != 0)
 		{
@@ -1085,39 +653,40 @@ public partial class MainWindow : Window
 		return CaptureTextAsync(chatWindow, CancellationToken.None);
 	}
 
-	private async Task<string?> CaptureTextAsync(nint chatWindow, CancellationToken cancellationToken, Action<PixelRect>? selectionBounds = null)
+	// draftCaptured: set for the write key only. With nothing selected it reads the whole chat box instead (DraftKeys),
+	// so the user's own message needs no selecting; the capture lets "Thay vào ô chat" edit around its @tags.
+	private async Task<string?> CaptureTextAsync(nint chatWindow, CancellationToken cancellationToken, Action<PixelRect>? selectionBounds = null, Action<ChatTextCapture>? draftCaptured = null)
 	{
 		string captured = null;
-		if (_settings.CaptureMode != "clipboard" && _settings.WhatsAppSelectionEnabled && chatWindow != IntPtr.Zero && ChatWindows.TryGet(chatWindow, out ChatWindowInfo whatsApp) && whatsApp.AppId == "whatsapp")
+		ChatWindowInfo draftChat = null;
+		bool draftAllowed = draftCaptured != null && _settings.DraftTranslateEnabled && chatWindow != IntPtr.Zero && ChatWindows.TryGet(chatWindow, out draftChat);
+		if (chatWindow != IntPtr.Zero && ChatWindows.TryGet(chatWindow, out ChatWindowInfo whatsApp) && whatsApp.AppId == "whatsapp")
 		{
 			// Read the selection through UIA3 so the user's clipboard keeps its content; Ctrl+C below is the fallback.
 			Stopwatch timer = Stopwatch.StartNew();
 			Task<WhatsAppWebReader.Selection?> read = Task.Run(() => _whatsAppSelection.ReadSelection(whatsApp));
 			bool done = await Task.WhenAny(read, Task.Delay(500, cancellationToken)) == read;
 			WhatsAppWebReader.Selection? selection = (done && read.IsCompletedSuccessfully) ? read.Result : null;
-			DiagnosticLog.Info("capture.whatsapp.uia", $"result={((selection != null) ? "text" : (!done ? "timeout" : (read.IsFaulted ? read.Exception!.GetBaseException().GetType().Name : "none")))} chars={selection?.Text.Length ?? 0} ms={timer.ElapsedMilliseconds}");
-			if (selection != null)
+			DiagnosticLog.Info("capture.whatsapp.uia", $"result={((selection != null) ? ((selection.Text.Length > 0) ? "text" : "empty") : (!done ? "timeout" : (read.IsFaulted ? read.Exception!.GetBaseException().GetType().Name : "none")))} chars={selection?.Text.Length ?? 0} ms={timer.ElapsedMilliseconds}");
+			if (selection != null && selection.Text.Length > 0)
 			{
 				selectionBounds?.Invoke(selection.Bounds);
 				return selection.Text;
 			}
-		}
-		if (_settings.CaptureMode == "clipboard")
-		{
-			cancellationToken.ThrowIfCancellationRequested();
-			try
+			if (selection != null && draftAllowed)
 			{
-				if (System.Windows.Clipboard.ContainsText())
+				// Nothing selected and the caret is in the message box: no need to wait for an empty Ctrl+C. With the
+				// focus known to be elsewhere, Ctrl+A would select the page, so the draft is not read at all.
+				Task<bool?> focus = Task.Run(() => _whatsAppSelection.ComposerFocused(whatsApp));
+				bool? inBox = (await Task.WhenAny(focus, Task.Delay(300, cancellationToken)) == focus && focus.IsCompletedSuccessfully) ? focus.Result : null;
+				if (inBox == true)
 				{
-					captured = System.Windows.Clipboard.GetText().Trim();
+					return await CopyDraftAsync(draftChat, cancellationToken, draftCaptured);
 				}
-			}
-			catch (Exception error)
-			{
-				DiagnosticLog.Error("clipboard.read.failed", error, "mode=manual");
+				draftAllowed = inBox == null;
 			}
 		}
-		else if (chatWindow != IntPtr.Zero)
+		if (chatWindow != IntPtr.Zero)
 		{
 			for (int i = 0; i < 40; i++)
 			{
@@ -1128,6 +697,7 @@ public partial class MainWindow : Window
 				await Task.Delay(25, cancellationToken);
 			}
 			cancellationToken.ThrowIfCancellationRequested();
+			bool clipboardChanged = false;
 			if (!ShortcutModifiersDown() && GetForegroundWindow() == chatWindow)
 			{
 				uint before = GetClipboardSequenceNumber();
@@ -1140,7 +710,9 @@ public partial class MainWindow : Window
 				};
 				if (SendInput((uint)array.Length, array, Marshal.SizeOf<KeyboardEvent>()) == (uint)array.Length)
 				{
-					for (int i = 0; i < 20; i++)
+					// Zalo copies a selection in 0.1-0.4 s (log 10/2026); waiting longer only delays the draft read.
+					int polls = draftAllowed ? 12 : 20;
+					for (int i = 0; i < polls; i++)
 					{
 						await Task.Delay(40, cancellationToken);
 						if (GetForegroundWindow() != chatWindow)
@@ -1151,6 +723,7 @@ public partial class MainWindow : Window
 						{
 							continue;
 						}
+						clipboardChanged = true;
 						try
 						{
 							if (System.Windows.Clipboard.ContainsText())
@@ -1175,8 +748,25 @@ public partial class MainWindow : Window
 					SendInput(1u, inputs, Marshal.SizeOf<KeyboardEvent>());
 				}
 			}
+			if (draftAllowed && !clipboardChanged && !ShortcutModifiersDown() && GetForegroundWindow() == chatWindow)
+			{
+				return await CopyDraftAsync(draftChat, cancellationToken, draftCaptured);
+			}
 		}
 		return captured;
+	}
+
+	private async Task<string?> CopyDraftAsync(ChatWindowInfo chat, CancellationToken cancellationToken, Action<ChatTextCapture> draftCaptured)
+	{
+		string? raw = await DraftKeys.CopyDraftAsync(() => GetForegroundWindow() == chat.Handle && ChatWindows.IsCurrent(chat), cancellationToken, chat.AppId);
+		if (raw == null)
+		{
+			return null;
+		}
+		string text = MentionText.Plain(raw).Trim();
+		(int X, int Y) cursor = ChatWindows.Cursor();
+		draftCaptured(new ChatTextCapture(chat, text, raw, new PixelRect(cursor.X, cursor.Y, cursor.X + 1, cursor.Y + 1), ChatTextRole.Outgoing, ChatTextOrigin.DraftCopy, "keys"));
+		return text;
 	}
 
 	private async Task CaptureSelectionAndTranslateAsync(nint chatWindow)
@@ -1195,7 +785,7 @@ public partial class MainWindow : Window
 			SetMode(readMode: true);
 			if (string.IsNullOrWhiteSpace(captured))
 			{
-				Status((_settings.CaptureMode == "clipboard") ? "Clipboard chưa có tin nhắn. Sao chép tin trong app chat rồi gọi lại phím tắt." : "Không lấy được đoạn đã chọn. Bôi đen tin hoặc sao chép rồi bấm Dán & dịch.");
+				Status("Không lấy được đoạn đã chọn. Bôi đen tin hoặc sao chép rồi bấm Dán & dịch.");
 				return;
 			}
 			InputBox.Text = MessageText.Limit(captured);
@@ -1206,14 +796,10 @@ public partial class MainWindow : Window
 			{
 				Status("Tin dài hơn 4.000 ký tự; đã lấy phần đầu. Hãy xem lại trước khi bấm Dịch tin.");
 			}
-			else if (_settings.AutoTranslateOnCapture)
+			else
 			{
 				_capturing = false;
 				await RunActionAsync("translate");
-			}
-			else
-			{
-				Status("Đã lấy đoạn đang chọn. Kiểm tra nội dung rồi bấm Dịch tin hoặc Gợi ý trả lời.");
 			}
 		}
 		catch (Exception error)
@@ -1273,53 +859,6 @@ public partial class MainWindow : Window
 		ShowWindow();
 	}
 
-	private async Task TranslateSmartAsync(ChatWindowInfo chat)
-	{
-		if (_quickBusy || _quickApplying || _busy || _capturing || _settingsOpen)
-		{
-			return;
-		}
-		(int X, int Y) cursor = _quickDesktop.Cursor;
-		ChatTextCapture capture = null;
-		if (_smartProbeGate.Wait(0))
-		{
-			Task<ChatTextCapture> probe = Task.Run(() => ChatSurfaceReader.ReadSmart(chat, cursor));
-			if (await Task.WhenAny(probe, Task.Delay(650)) == probe)
-			{
-				try
-				{
-					capture = await probe;
-				}
-				catch (Exception error)
-				{
-					DiagnosticLog.Error("uia.smart.failed", error, "app=" + chat.AppId);
-					capture = null;
-				}
-				finally
-				{
-					_smartProbeGate.Release();
-				}
-			}
-			else
-			{
-				DiagnosticLog.Warn("uia.smart.timeout", "app=" + chat.AppId);
-				probe.ContinueWith(delegate(Task<ChatTextCapture> t)
-				{
-					_ = t.Exception;
-					_smartProbeGate.Release();
-				}, TaskScheduler.Default);
-			}
-		}
-		if ((object)capture != null)
-		{
-			await TranslateQuickAsync(chat, !capture.IsOutgoing, capture.Text, capture.Bounds, capture);
-		}
-		else
-		{
-			await TranslateQuickAsync(chat, read: true);
-		}
-	}
-
 	private static string QuickContextLabel(ChatContextSnapshot context)
 	{
 		if (!context.HasUsableContext)
@@ -1327,14 +866,14 @@ public partial class MainWindow : Window
 			return "Không dùng ngữ cảnh hội thoại";
 		}
 		string value = ((context.Confidence == "high") ? "tin cậy cao" : "tin cậy vừa");
-		return $"{context.Messages.Count} tin ngữ cảnh · {value}" + ((context.Source == "background_buffer") ? " · đọc ngầm" : "") + ((context.Profile != null) ? " · nhớ người này" : "");
+		return $"{context.Messages.Count} tin ngữ cảnh · {value}" + ((context.Source == "background_buffer") ? " · đọc ngầm" : "");
 	}
 
 	private async Task TranslateQuickAsync(ChatWindowInfo chat, bool read, string? selection = null, PixelRect? selectionBounds = null, ChatTextCapture? surfaceCapture = null)
 	{
 		bool forceRefresh = _quickForceRefresh;
 		_quickForceRefresh = false;
-		if (_automationPaused || _quickBusy || _quickApplying || _busy || _capturing || _settingsOpen || ConversationBusy || _quickDesktop.Foreground != chat.Handle || !_quickDesktop.IsCurrent(chat))
+		if (_automationPaused || _quickBusy || _quickApplying || _busy || _capturing || _settingsOpen || _quickDesktop.Foreground != chat.Handle || !_quickDesktop.IsCurrent(chat))
 		{
 			return;
 		}
@@ -1372,13 +911,9 @@ public partial class MainWindow : Window
 		UpdateButtons();
 		UpdateContext();
 		_quickMonitor.Start();
-		bool fastStart = _settings.QuickFastStartEnabled;
-		if (fastStart)
-		{
-			// Overlap the TLS warm-up and a context refresh with the Ctrl+C copy instead of running them after it.
-			AssistantClient.WarmUp(_settings);
-			ConversationContextTracker.Shared.Prefetch();
-		}
+		// Overlap the TLS warm-up and a context refresh with the Ctrl+C copy instead of running them after it.
+		AssistantClient.WarmUp(_settings);
+		ConversationContextTracker.Shared.Prefetch();
 		try
 		{
 			// The copy starts (Ctrl+C is sent synchronously) before the popup is shown, so showing it costs no time.
@@ -1388,12 +923,13 @@ public partial class MainWindow : Window
 					// F1 has no anchor yet: place the popup and locate the message by the selection.
 					_quickAnchor ??= bounds;
 					_quickSourceBounds ??= bounds;
+				}, (read || selectionBounds.HasValue) ? null : delegate(ChatTextCapture draft)
+				{
+					// The write key with nothing selected read the whole chat box (the chip always has a selection).
+					_quickCapture = draft;
 				});
-			if (fastStart)
-			{
-				QuickWindow.SetState(_quickTarget, "", "Đang lấy nội dung để dịch…", busy: true, canEdit: false, canApply: false, "", showRetry: false, !read);
-				QuickWindow.ShowAt(chat, _quickCursor, _quickAnchor);
-			}
+			QuickWindow.SetState(_quickTarget, "", "Đang lấy nội dung để dịch…", busy: true, canEdit: false, canApply: false, "", showRetry: false, !read);
+			QuickWindow.ShowAt(chat, _quickCursor, _quickAnchor);
 			string text3 = await textTask;
 			cancellation.ThrowIfCancellationRequested();
 			if (_quickDesktop.Foreground != chat.Handle || !_quickDesktop.IsCurrent(chat))
@@ -1402,7 +938,7 @@ public partial class MainWindow : Window
 			}
 			if (string.IsNullOrWhiteSpace(text3))
 			{
-				QuickWindow.SetState(_quickTarget, "", (_settings.CaptureMode == "clipboard") ? "Clipboard chưa có văn bản. Sao chép tin rồi gọi lại." : "Chưa lấy được đoạn cần dịch. Hãy bôi đen tin nhắn; nếu đang ở ô soạn, đặt con trỏ trong ô rồi dùng Smart Translate.", busy: false, canEdit: false, canApply: false, "", showRetry: true, !read);
+				QuickWindow.SetState(_quickTarget, "", (!read && _settings.DraftTranslateEnabled) ? "Chưa lấy được chữ để dịch. Bấm vào ô soạn tin (không cần bôi đen), hoặc bôi đen đoạn cần dịch, rồi bấm lại." : "Chưa lấy được đoạn cần dịch. Hãy bôi đen tin nhắn rồi bấm lại.", busy: false, canEdit: false, canApply: false, "", showRetry: true, !read);
 				QuickWindow.ShowAt(chat, _quickCursor, _quickAnchor);
 				return;
 			}
@@ -1417,25 +953,7 @@ public partial class MainWindow : Window
 			AppSettings requestSettings = _settings.Clone();
 			string text4 = (read ? (_settings.ReadSourceLanguage ?? "auto") : _settings.WriteSourceLanguage);
 			string cacheKey = TranslationCache.KeyFor(chat.Handle, chat.AppId, "translate", text3, text4, _quickTarget, requestSettings.Tone, read ? "incoming" : "outgoing", requestSettings.GlossaryText);
-			TranslationCache.Entry cached = ((forceRefresh || !requestSettings.ResultCacheEnabled) ? null : TranslationCache.Shared.TryGet(cacheKey));
-			if ((object)cached == null && !forceRefresh && read)
-			{
-				cached = Pretranslator.Shared.TryMatch(chat, text3, text4, _quickTarget, requestSettings.Tone, requestSettings.GlossaryText);
-				Task<TranslationCache.Entry> task = (((object)cached == null) ? Pretranslator.Shared.InflightFor(chat, text3, text4, _quickTarget, requestSettings.Tone, requestSettings.GlossaryText) : null);
-				if (task != null)
-				{
-					QuickWindow.SetState(_quickTarget, "", "Đang dịch sẵn tin này…", busy: true, canEdit: false, canApply: false, "", showRetry: false, !read);
-					QuickWindow.ShowAt(chat, _quickCursor, _quickAnchor);
-					try
-					{
-						cached = await task.WaitAsync(TimeSpan.FromSeconds(12.0), cancellation);
-					}
-					catch (TimeoutException)
-					{
-						cached = null;
-					}
-				}
-			}
+			TranslationCache.Entry cached = (forceRefresh ? null : TranslationCache.Shared.TryGet(cacheKey));
 			ChatContextSnapshot chatContextSnapshot;
 			if ((object)cached != null)
 			{
@@ -1452,8 +970,8 @@ public partial class MainWindow : Window
 			{
 				return;
 			}
-			_quickContextLabel = (((object)cached == null) ? QuickContextLabel(chatContextSnapshot) : (cached.Pretranslated ? (QuickContextLabel(cached.Context) + " · dịch sẵn khi tin đến") : (string.IsNullOrWhiteSpace(cached.ContextLabel) ? "Đã dịch trước" : (cached.ContextLabel + " · đã dịch trước"))));
-			DiagnosticLog.Info("quick.context", $"app={chat.AppId} direction={quickDirection} source={chatContextSnapshot.Source} confidence={chatContextSnapshot.Confidence} count={chatContextSnapshot.Messages.Count} profile={((chatContextSnapshot.Profile != null) ? "yes" : "no")} cache={(((object)cached == null) ? (forceRefresh ? "bypass" : "miss") : (cached.Pretranslated ? "pretranslated" : "hit"))}");
+			_quickContextLabel = (((object)cached == null) ? QuickContextLabel(chatContextSnapshot) : (string.IsNullOrWhiteSpace(cached.ContextLabel) ? "Đã dịch trước" : (cached.ContextLabel + " · đã dịch trước")));
+			DiagnosticLog.Info("quick.context", $"app={chat.AppId} direction={quickDirection} source={chatContextSnapshot.Source} confidence={chatContextSnapshot.Confidence} count={chatContextSnapshot.Messages.Count} cache={(((object)cached == null) ? (forceRefresh ? "bypass" : "miss") : "hit")}");
 			SetMode(read);
 			InputBox.Text = text3;
 			CurrentSession.Context = chatContextSnapshot;
@@ -1471,7 +989,7 @@ public partial class MainWindow : Window
 				string waitingStatus = (chatContextSnapshot.HasUsableContext ? "Đang dịch với ngữ cảnh hội thoại…" : "Đang dịch…");
 				QuickWindow.SetState(_quickTarget, "", waitingStatus, busy: true, canEdit: false, canApply: false, _quickContextLabel, showRetry: false, !read);
 				QuickWindow.ShowAt(chat, _quickCursor, _quickAnchor);
-				if (_sendStreaming != null && requestSettings.StreamingEnabled && requestSettings.ConnectionMode != "gateway")
+				if (_sendStreaming != null)
 				{
 					bool streamFinished = false;
 					Progress<string> arg2 = new Progress<string>(delegate(string text6)
@@ -1495,30 +1013,15 @@ public partial class MainWindow : Window
 					assistantResult = await _sendRequest(requestSettings, arg, cancellation);
 				}
 				cancellation.ThrowIfCancellationRequested();
-				if (requestSettings.ResultCacheEnabled)
-				{
-					TranslationCache.Shared.Put(cacheKey, new TranslationCache.Entry(assistantResult, chatContextSnapshot, _quickContextLabel));
-				}
+				TranslationCache.Shared.Put(cacheKey, new TranslationCache.Entry(assistantResult, chatContextSnapshot, _quickContextLabel));
 			}
 			cancellation.ThrowIfCancellationRequested();
 			_quickText = assistantResult.Result;
-			if (requestSettings.UseTranslationMemory)
-			{
-				ConversationContextTracker.Shared.RecordTranslation(chat, text3, assistantResult.Result, read ? "incoming" : "outgoing");
-			}
-			if (requestSettings.UseContactMemory)
-			{
-				ConversationContextTracker.ChatContact chatContact = ConversationContextTracker.Shared.ContactFor(chat);
-				if ((object)chatContact != null)
-				{
-					ContactMemory.Shared.Record(chatContact.Key, new ContactExchange(read ? "incoming" : "outgoing", text3, assistantResult.Result));
-				}
-			}
+			ConversationContextTracker.Shared.RecordTranslation(chat, text3, assistantResult.Result, read ? "incoming" : "outgoing");
 			ResultBox.Text = assistantResult.Result;
 			ResultLabel.Text = "Bản dịch";
 			_detectedLanguage = assistantResult.DetectedLanguage;
 			DetectedText.Text = ((_detectedLanguage == "und") ? "" : ("Nguồn: " + LanguageCatalog.Find(_detectedLanguage).Name));
-			ShowReplies(Array.Empty<string>());
 			SaveCurrentSession();
 			bool flag = !read && (_quickCapture?.CanReplace ?? false);
 			bool showApply = flag;
@@ -1527,7 +1030,7 @@ public partial class MainWindow : Window
 			if (flag)
 			{
 				ChatTextCapture quickCapture = _quickCapture;
-				num = (((object)quickCapture != null && quickCapture.Origin == ChatTextOrigin.Draft) ? 1 : 0);
+				num = (((object)quickCapture != null && (quickCapture.Origin == ChatTextOrigin.Draft || quickCapture.Origin == ChatTextOrigin.DraftCopy)) ? 1 : 0);
 			}
 			else
 			{
@@ -1535,12 +1038,13 @@ public partial class MainWindow : Window
 			}
 			bool flag3 = (byte)num != 0;
 			string status;
-			if (_settings.FastReplaceOutgoing && flag3 && flag2 && _quickDesktop.Foreground == chat.Handle && _quickDesktop.IsCurrent(chat))
+			// A keyboard replacement must not interleave with the user's own typing: only when the keyboard is idle.
+			if (_settings.FastReplaceOutgoing && flag3 && flag2 && _quickDesktop.Foreground == chat.Handle && _quickDesktop.IsCurrent(chat) && (_quickCapture.Origin != ChatTextOrigin.DraftCopy || DraftKeys.UserIdle(600)))
 			{
 				QuickInsertResult quickInsertResult = await _quickInsert.TryReplaceAsync(_quickCapture, _quickText, cancellation);
 				DiagnosticLog.Info("quick.insert.auto", $"app={chat.AppId} result={quickInsertResult} origin={_quickCapture.Origin}");
 				showApply = false;
-				status = InsertStatus(quickInsertResult, automatic: true);
+				status = ReplaceStatus(quickInsertResult, automatic: true);
 				if (quickInsertResult != QuickInsertResult.Replaced && quickInsertResult != QuickInsertResult.TextChanged && quickInsertResult != QuickInsertResult.FocusChanged && _settings.AutoCopyQuickResult && clipboardSequence == _quickDesktop.ClipboardSequence)
 				{
 					status = ((await WriteQuickClipboardAsync(cancellation, clipboardSequence, chat)) ? (status + " · Đã sao chép để bạn có thể Ctrl+V.") : status);
@@ -1556,6 +1060,11 @@ public partial class MainWindow : Window
 					_ => flag ? "Đã dịch · có thể thay trực tiếp vào ô chat hoặc sao chép." : "Đã dịch · bấm Sao chép để dán.", 
 				}));
 				status = text5;
+				if (showApply && _quickCapture.Origin == ChatTextOrigin.DraftCopy)
+				{
+					// Ctrl+A then Ctrl+V would turn an @tag into plain text: point at the button that keeps it.
+					status = (status.StartsWith("Đã sao chép", StringComparison.Ordinal) ? "Đã sao chép · " : "Đã dịch · ") + (MentionText.HasMention(text3) ? "bấm Thay vào ô chat để giữ nguyên @tag" : "bấm Thay vào ô chat để thay cả ô soạn");
+				}
 			}
 			QuickWindow.SetState(_quickTarget, _quickText, status, busy: false, canEdit: true, showApply, _quickContextLabel, showRetry: false, !read);
 			ApplyQuickChecks(text3, _quickText, read);
@@ -1609,7 +1118,28 @@ public partial class MainWindow : Window
 			QuickInsertResult.Unsupported => "App chat không cho thay trực tiếp an toàn; dùng Sao chép rồi Ctrl+V.", 
 			QuickInsertResult.ClipboardBusy => "Clipboard đang bận; chưa thể thay đoạn đã chọn.", 
 			QuickInsertResult.ClipboardChanged => "Clipboard vừa thay đổi; MSTrans đã dừng để tránh dán nhầm nội dung.", 
+			QuickInsertResult.MentionChanged => "Bản dịch đã đổi phần @tên nên MSTrans không thay, để khỏi mất tag. Bấm phím dịch lại, hoặc dùng Sao chép.", 
+			QuickInsertResult.ReplacedUnverified => "Đã thay, nhưng ô chat chưa khớp hẳn bản dịch; xem lại trước khi gửi.", 
 			_ => "Chưa thay được vào ô chat; dùng Sao chép rồi Ctrl+V.", 
+		};
+	}
+
+	// For a chat box read whole (DraftCopy), also say whether its @tags stayed tags.
+	private string ReplaceStatus(QuickInsertResult result, bool automatic)
+	{
+		ChatTextCapture capture = _quickCapture;
+		if ((object)capture == null || capture.Origin != ChatTextOrigin.DraftCopy)
+		{
+			return InsertStatus(result, automatic);
+		}
+		MentionText.Plan? plan = MentionText.PlanFor(capture.SurfaceText, _quickText);
+		string kept = (plan == null) ? "" : " · giữ nguyên @tag";
+		return result switch
+		{
+			QuickInsertResult.Replaced => (automatic ? "Đã thay bản dịch vào ô chat" : "Đã thay vào ô chat") + kept + " · chưa gửi", 
+			QuickInsertResult.Unsupported => "Không chọn đúng được phần cần thay (ô chat có ảnh, biểu tượng hoặc tin quá dài) nên MSTrans giữ nguyên ô chat; dùng Sao chép.", 
+			QuickInsertResult.MentionChanged when plan != null => "Các @tag nằm rải rác trong câu nên MSTrans không thay, để khỏi mất tag. Dồn các @tag lên đầu câu rồi dịch lại, hoặc dùng Sao chép.", 
+			_ => InsertStatus(result, automatic),
 		};
 	}
 
@@ -1682,7 +1212,7 @@ public partial class MainWindow : Window
 			bool keepAvailable = (uint)(quickInsertResult - 4) <= 2u;
 			if (_quickWindow?.IsVisible ?? false)
 			{
-				string status = ((quickInsertResult == QuickInsertResult.Replaced && _quickCapture.Origin == ChatTextOrigin.Selection) ? "Đã thay đoạn chọn · bản dịch đang ở clipboard · chưa gửi" : InsertStatus(quickInsertResult, automatic: false));
+				string status = ((quickInsertResult == QuickInsertResult.Replaced && _quickCapture.Origin == ChatTextOrigin.Selection) ? "Đã thay đoạn chọn · bản dịch đang ở clipboard · chưa gửi" : ReplaceStatus(quickInsertResult, automatic: false));
 				QuickWindow.SetApplyStatus(status, keepAvailable);
 			}
 			_quickExpires = DateTime.UtcNow.AddSeconds((quickInsertResult == QuickInsertResult.Replaced) ? 8 : 18);
@@ -1762,7 +1292,6 @@ public partial class MainWindow : Window
 	private void DismissQuick()
 	{
 		_quickCancellation?.Cancel();
-		_meaningCancellation?.Cancel();
 		_quickApplyCancellation?.Cancel();
 		_quickWindow?.Hide();
 		if (!_quickBusy)
@@ -1837,7 +1366,6 @@ public partial class MainWindow : Window
 				ResultLabel.Text = currentSession.Label;
 				_detectedLanguage = currentSession.Detected;
 				DetectedText.Text = ((currentSession.Detected == "und") ? "" : ("Nguồn: " + LanguageCatalog.Find(currentSession.Detected).Name));
-				ShowReplies(currentSession.Suggestions);
 			}
 			finally
 			{
@@ -1848,8 +1376,6 @@ public partial class MainWindow : Window
 			ReadTabButton.Foreground = (readMode ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(8, 32, 24)) : ((System.Windows.Media.Brush)FindResource("InkBrush")));
 			WriteTabButton.Foreground = (readMode ? ((System.Windows.Media.Brush)FindResource("InkBrush")) : new SolidColorBrush(System.Windows.Media.Color.FromRgb(8, 32, 24)));
 			InputLabel.Text = (readMode ? "Tin nhắn nhận được" : "Nội dung bạn muốn gửi");
-			RewriteButton.Visibility = (readMode ? Visibility.Collapsed : Visibility.Visible);
-			SuggestButton.Visibility = ((!readMode) ? Visibility.Collapsed : Visibility.Visible);
 			RefreshShortcutHints();
 			UpdateButtons();
 		}
@@ -1865,21 +1391,14 @@ public partial class MainWindow : Window
 		currentSession.Tone = (ToneCombo.SelectedItem as ToneChoice)?.Code ?? "natural";
 		currentSession.Label = ResultLabel.Text;
 		currentSession.Detected = _detectedLanguage;
-		currentSession.Suggestions = (from x in ReplyList.Children.OfType<System.Windows.Controls.Button>()
-			select (string)x.Tag).ToArray();
 	}
 
 	private void RefreshShortcutHints()
 	{
-		ShortcutHintText.Text = (_settings.SmartTranslateEnabled ? $"Smart  {_settings.SmartShortcut.Display}\nĐọc riêng  {_settings.ReadShortcut.Display}   •   Soạn riêng  {_settings.WriteShortcut.Display}" : ("Đọc  " + _settings.ReadShortcut.Display + "   •   Soạn  " + _settings.WriteShortcut.Display));
-		if (_settings.ConversationTranslateEnabled)
-		{
-			TextBlock shortcutHintText = ShortcutHintText;
-			shortcutHintText.Text = shortcutHintText.Text + "\nHội thoại  " + _settings.ConversationShortcut.Display;
-		}
+		ShortcutHintText.Text = "Đọc tin  " + _settings.ReadShortcut.Display + "   •   Soạn tin  " + _settings.WriteShortcut.Display;
 		ConnectionBadgeText.Text = (_settings.IsConfigured ? "API key đã lưu" : "Chưa cấu hình AI");
-		PasteButton.Content = ((_readMode && _settings.AutoTranslateOnCapture) ? "Dán & dịch" : "Dán clipboard");
-		ModeHint.Text = (_readMode ? ((_settings.CaptureMode == "clipboard") ? ("Sao chép tin nhắn trong app chat rồi nhấn " + _settings.ReadShortcut.Display + ".") : ("Bôi đen tin nhắn trong app chat rồi nhấn " + _settings.ReadShortcut.Display + ". Hoặc dùng nút Dán & dịch với tin đã sao chép.")) : (_settings.SmartTranslateEnabled ? $"Đặt con trỏ trong ô soạn rồi nhấn {_settings.SmartShortcut.Display}; MSTrans tự nhận diện tin đi. Hoặc dùng {_settings.WriteShortcut.Display}." : ("Nhấn " + _settings.WriteShortcut.Display + " từ app chat, viết bản nháp rồi dịch. Bản nháp được giữ khi đổi qua lại.")));
+		PasteButton.Content = (_readMode ? "Dán & dịch" : "Dán clipboard");
+		ModeHint.Text = (_readMode ? ("Bôi đen tin nhắn trong app chat rồi nhấn " + _settings.ReadShortcut.Display + ". Hoặc dùng nút Dán & dịch với tin đã sao chép.") : ("Trong app chat: gõ tin rồi nhấn " + _settings.WriteShortcut.Display + ", không cần bôi đen. Hoặc viết ở đây rồi bấm Dịch tin."));
 	}
 
 	private void ReadTab_Click(object sender, RoutedEventArgs e)
@@ -2014,7 +1533,7 @@ public partial class MainWindow : Window
 
 	private void Paste_Click(object sender, RoutedEventArgs e)
 	{
-		if (PasteClipboard() && _readMode && _settings.AutoTranslateOnCapture && !_inputTruncated)
+		if (PasteClipboard() && _readMode && !_inputTruncated)
 		{
 			RunActionAsync("translate");
 		}
@@ -2029,16 +1548,6 @@ public partial class MainWindow : Window
 	private void Translate_Click(object sender, RoutedEventArgs e)
 	{
 		RunActionAsync("translate");
-	}
-
-	private void Rewrite_Click(object sender, RoutedEventArgs e)
-	{
-		RunActionAsync("rewrite");
-	}
-
-	private void Suggest_Click(object sender, RoutedEventArgs e)
-	{
-		RunActionAsync("reply");
 	}
 
 	private async Task RunActionAsync(string action)
@@ -2075,24 +1584,15 @@ public partial class MainWindow : Window
 		_busy = true;
 		_requestCancellation = new CancellationTokenSource();
 		UpdateButtons();
-		Status((action == "reply") ? "Đang tạo câu trả lời…" : "Đang xử lý tin nhắn…");
+		Status("Đang dịch…");
 		try
 		{
 			AssistantResult assistantResult = await _sendRequest(_settings, arg, _requestCancellation.Token);
 			_requestCancellation.Token.ThrowIfCancellationRequested();
-			if (action == "reply" && assistantResult.Suggestions.Count != 3)
-			{
-				throw new InvalidOperationException("AI chưa tạo đủ ba câu trả lời. Hãy thử lại.");
-			}
 			_detectedLanguage = assistantResult.DetectedLanguage;
 			ResultBox.Text = assistantResult.Result;
-			TextBlock resultLabel = ResultLabel;
-			string text3 = ((action == "reply") ? "Câu trả lời đã chọn" : ((!(action == "rewrite")) ? "Bản dịch" : "Bản viết lại"));
-			resultLabel.Text = text3;
+			ResultLabel.Text = "Bản dịch";
 			DetectedText.Text = ((_detectedLanguage == "und") ? "" : ("Nguồn: " + LanguageCatalog.Find(_detectedLanguage).Name));
-			MainWindow mainWindow = this;
-			IReadOnlyList<string> suggestions = ((action == "reply") ? assistantResult.Suggestions : Array.Empty<string>());
-			mainWindow.ShowReplies(suggestions);
 			SaveCurrentSession();
 			base.Dispatcher.BeginInvoke((Action)delegate
 			{
@@ -2118,46 +1618,15 @@ public partial class MainWindow : Window
 		}
 	}
 
-	private void ShowReplies(IReadOnlyList<string> suggestions)
-	{
-		ReplyList.Children.Clear();
-		ReplyArea.Visibility = ((suggestions.Count == 0) ? Visibility.Collapsed : Visibility.Visible);
-		foreach (string suggestion in suggestions)
-		{
-			System.Windows.Controls.Button button = new System.Windows.Controls.Button
-			{
-				Content = new TextBlock
-				{
-					Text = suggestion,
-					TextWrapping = TextWrapping.Wrap,
-					MaxWidth = 430.0
-				},
-				HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left,
-				Margin = new Thickness(0.0, 0.0, 0.0, 7.0),
-				Tag = suggestion,
-				MaxWidth = 460.0
-			};
-			button.Click += delegate
-			{
-				ResultBox.Text = (string)button.Tag;
-				Status("Đã chọn câu trả lời. Hãy đọc lại trước khi gửi.");
-			};
-			ReplyList.Children.Add(button);
-		}
-	}
-
 	private void ClearResult()
 	{
-		if (ResultBox != null && ReplyArea != null)
+		if (ResultBox != null)
 		{
 			ResultBox.Clear();
 			DetectedText.Text = "";
 			_detectedLanguage = "und";
-			ReplyArea.Visibility = Visibility.Collapsed;
-			ReplyList.Children.Clear();
 			CurrentSession.Result = "";
 			CurrentSession.Detected = "und";
-			CurrentSession.Suggestions = Array.Empty<string>();
 			UpdateButtons();
 		}
 	}
@@ -2169,8 +1638,6 @@ public partial class MainWindow : Window
 			bool flag = _busy || _capturing || _quickBusy;
 			bool flag2 = !string.IsNullOrWhiteSpace(InputBox.Text);
 			TranslateButton.IsEnabled = !flag && flag2;
-			RewriteButton.IsEnabled = !flag && flag2;
-			SuggestButton.IsEnabled = !flag && flag2;
 			CopyButton.IsEnabled = !flag && !string.IsNullOrWhiteSpace(ResultBox.Text);
 			BackButton.IsEnabled = CopyButton.IsEnabled;
 			ReadTabButton.IsEnabled = !flag;
@@ -2183,7 +1650,6 @@ public partial class MainWindow : Window
 			PasteButton.IsEnabled = !flag;
 			ClearButton.IsEnabled = !flag;
 			SettingsButton.IsEnabled = !flag;
-			ReplyList.IsEnabled = !flag;
 			if (BusyProgress != null)
 			{
 				BusyProgress.Visibility = ((!flag) ? Visibility.Collapsed : Visibility.Visible);
@@ -2257,18 +1723,17 @@ public partial class MainWindow : Window
 
 	private void OpenSettings()
 	{
-		if (_settingsOpen || _busy || _capturing || _quickBusy || _quickApplying || ConversationBusy)
+		if (_settingsOpen || _busy || _capturing || _quickBusy || _quickApplying)
 		{
 			return;
 		}
-		_conversationWindow?.Close();
 		DismissQuick();
 		SavePlacement();
 		_settingsOpen = true;
 		try
 		{
 			UnregisterBindings();
-			Func<ShortcutBinding, ShortcutBinding, ShortcutBinding, bool, string> activateShortcuts = (_safeMode ? ((Func<ShortcutBinding, ShortcutBinding, ShortcutBinding, bool, string>)((ShortcutBinding _, ShortcutBinding _, ShortcutBinding _, bool _) => (string)null)) : new Func<ShortcutBinding, ShortcutBinding, ShortcutBinding, bool, string>(RegisterBindings));
+			Func<ShortcutBinding, ShortcutBinding, string> activateShortcuts = (_safeMode ? ((Func<ShortcutBinding, ShortcutBinding, string>)((ShortcutBinding _, ShortcutBinding _) => (string)null)) : new Func<ShortcutBinding, ShortcutBinding, string>(RegisterBindings));
 			SettingsWindow obj = new SettingsWindow(_settings, activateShortcuts, _saveSettings, null, UnregisterBindings, _safeMode ? ((Func<AppSettings, string>)((AppSettings _) => (string)null)) : new Func<AppSettings, string>(RegisterAllBindings))
 			{
 				Owner = this
@@ -2279,7 +1744,7 @@ public partial class MainWindow : Window
 			{
 				bool num = _settings.CompactMode != savedSettings.CompactMode;
 				_settings = savedSettings;
-				ApplyOptimizationSideEffects();
+				ApplySettingsSideEffects();
 				if (num)
 				{
 					ApplyCompactMode();
@@ -2287,7 +1752,7 @@ public partial class MainWindow : Window
 				RefreshShortcutHints();
 				Status(_settings.IsConfigured ? "API key đã lưu. Lần sau mở app sẽ tự dùng lại." : "Đã lưu cài đặt. Mở Kết nối AI để nhập API key khi cần dịch.");
 			}
-			_hotkeyError = (_safeMode ? "Chế độ an toàn đang bật; khởi động lại bình thường để dùng phím tắt/Smart Translate." : (valueOrDefault ? null : RegisterAllBindings(_settings)));
+			_hotkeyError = (_safeMode ? "Chế độ an toàn đang bật; khởi động lại bình thường để dùng phím tắt." : (valueOrDefault ? null : RegisterAllBindings(_settings)));
 			if (_hotkeyError != null)
 			{
 				Status(_hotkeyError);
@@ -2339,11 +1804,8 @@ public partial class MainWindow : Window
 		_quickMonitor.Stop();
 		_selectionService?.Dispose();
 		ConversationContextTracker.Shared.Dispose();
-		Pretranslator.Shared.Dispose();
-		ContactMemory.Shared.Dispose();
 		TranslationCache.Shared.Clear();
 		_quickWindow?.Close();
-		_conversationWindow?.Close();
 		SavePlacement();
 		UnregisterBindings();
 		if (_trayIcon != null)

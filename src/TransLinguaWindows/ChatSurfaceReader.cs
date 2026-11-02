@@ -10,36 +10,6 @@ public static class ChatSurfaceReader
 {
 	private const int MaxText = 8002;
 
-	public static ChatTextCapture? ReadSmart(ChatWindowInfo chat, (int X, int Y) cursor)
-	{
-		if (!ChatWindows.IsCurrent(chat) || ChatWindows.GetForegroundWindow() != chat.Handle)
-		{
-			return null;
-		}
-		try
-		{
-			AutomationElement automationElement = FindComposeElement(chat);
-			if ((object)automationElement != null)
-			{
-				ChatTextCapture chatTextCapture = ReadFromElement(chat, automationElement, ChatTextRole.Outgoing, composeOnly: true, cursor);
-				if ((object)chatTextCapture != null)
-				{
-					return chatTextCapture;
-				}
-				ChatTextCapture chatTextCapture2 = ReadWholeEditableValue(chat, automationElement);
-				if ((object)chatTextCapture2 != null)
-				{
-					return chatTextCapture2;
-				}
-			}
-			return ReadSelection(chat, cursor);
-		}
-		catch
-		{
-			return null;
-		}
-	}
-
 	public static ChatTextCapture? ReadSelection(ChatWindowInfo chat, (int X, int Y) cursor)
 	{
 		if (!ChatWindows.IsCurrent(chat) || ChatWindows.GetForegroundWindow() != chat.Handle)
@@ -254,41 +224,6 @@ public static class ChatSurfaceReader
 		catch
 		{
 			return false;
-		}
-	}
-
-	private static ChatTextCapture? ReadWholeEditableValue(ChatWindowInfo chat, AutomationElement element)
-	{
-		try
-		{
-			string text = null;
-			if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var patternObject))
-			{
-				text = ((ValuePattern)patternObject).Current.Value;
-			}
-			if (string.IsNullOrWhiteSpace(text) && element.TryGetCurrentPattern(TextPattern.Pattern, out var patternObject2))
-			{
-				text = ((TextPattern)patternObject2).DocumentRange.GetText(8002);
-			}
-			if (string.IsNullOrWhiteSpace(text))
-			{
-				return null;
-			}
-			string text2 = text.Trim();
-			if (text2.Length == 0)
-			{
-				return null;
-			}
-			object patternObject3;
-			bool replacementVerified = element.TryGetCurrentPattern(ValuePattern.Pattern, out patternObject3) && !((ValuePattern)patternObject3).Current.IsReadOnly;
-			return new ChatTextCapture(chat, text2, text, ElementBounds(element, ChatWindows.Cursor()), ChatTextRole.Outgoing, ChatTextOrigin.Draft, Fingerprint(element))
-			{
-				ReplacementVerified = replacementVerified
-			};
-		}
-		catch
-		{
-			return null;
 		}
 	}
 

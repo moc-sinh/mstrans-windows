@@ -1,8 +1,5 @@
 using System;
-using System.CodeDom.Compiler;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -10,7 +7,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Markup;
 using System.Windows.Media;
 
 namespace TransLinguaWindows;
@@ -19,7 +15,7 @@ public partial class SettingsWindow : Window
 {
 	private AppSettings _current;
 
-	private readonly Func<ShortcutBinding, ShortcutBinding, ShortcutBinding, bool, string?> _activateShortcuts;
+	private readonly Func<ShortcutBinding, ShortcutBinding, string?> _activateShortcuts;
 
 	private readonly Action<AppSettings> _persistSettings;
 
@@ -33,10 +29,6 @@ public partial class SettingsWindow : Window
 
 	private ShortcutBinding _writeShortcut;
 
-	private ShortcutBinding _smartShortcut;
-
-	private ShortcutBinding _conversationShortcut;
-
 	private Button? _captureButton;
 
 	private bool _loading = true;
@@ -45,16 +37,12 @@ public partial class SettingsWindow : Window
 
 	private CancellationTokenSource? _connectionTest;
 
-	private readonly List<(CheckBox Box, OptimizationOptions.Option Option)> _optionBoxes = new List<(CheckBox, OptimizationOptions.Option)>();
-
-	private TextBlock? _costSummary;
-
 	public AppSettings? SavedSettings { get; private set; }
 
 	[DllImport("dwmapi.dll")]
 	private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 
-	public SettingsWindow(AppSettings settings, Func<ShortcutBinding, ShortcutBinding, ShortcutBinding, bool, string?> activateShortcuts, Action<AppSettings>? persistSettings = null, Func<AppSettings>? reloadSettings = null, Action? suspendShortcuts = null, Func<AppSettings, string?>? activateAll = null)
+	public SettingsWindow(AppSettings settings, Func<ShortcutBinding, ShortcutBinding, string?> activateShortcuts, Action<AppSettings>? persistSettings = null, Func<AppSettings>? reloadSettings = null, Action? suspendShortcuts = null, Func<AppSettings, string?>? activateAll = null)
 	{
 		InitializeComponent();
 		_current = settings.Clone();
@@ -67,134 +55,40 @@ public partial class SettingsWindow : Window
 		_activateAll = activateAll;
 		_readShortcut = settings.ReadShortcut.Clone();
 		_writeShortcut = settings.WriteShortcut.Clone();
-		_smartShortcut = settings.SmartShortcut.Clone();
-		_conversationShortcut = settings.ConversationShortcut.Clone();
 		_loading = true;
-		DirectRadio.IsChecked = settings.ConnectionMode != "gateway";
-		GatewayRadio.IsChecked = settings.ConnectionMode == "gateway";
-		GatewayUrlBox.Text = settings.GatewayUrl;
 		OpenAiKeyBox.Password = settings.OpenAiKey;
-		GatewayTokenBox.Password = settings.GatewayToken;
 		SetCheckboxes(_readShortcut, ReadCtrl, ReadAlt, ReadShift, ReadWin);
 		SetCheckboxes(_writeShortcut, WriteCtrl, WriteAlt, WriteShift, WriteWin);
-		SetCheckboxes(_smartShortcut, SmartCtrl, SmartAlt, SmartShift, SmartWin);
-		SetCheckboxes(_conversationShortcut, ConversationCtrl, ConversationAlt, ConversationShift, ConversationWin);
-		ConversationEnabledCheck.IsChecked = settings.ConversationTranslateEnabled;
-		SmartTranslateCheck.IsChecked = settings.SmartTranslateEnabled;
-		FastReplaceCheck.IsChecked = settings.FastReplaceOutgoing;
-		AutoTranslateCheck.IsChecked = settings.AutoTranslateOnCapture;
-		QuickTranslateCheck.IsChecked = settings.QuickTranslateEnabled;
-		SelectionButtonCheck.IsChecked = settings.SelectionButtonEnabled;
-		AutoCopyQuickCheck.IsChecked = settings.AutoCopyQuickResult;
 		QuickReadTargetCombo.ItemsSource = (QuickWriteTargetCombo.ItemsSource = LanguageCatalog.All);
 		QuickReadTargetCombo.SelectedValue = settings.ReadTarget;
 		QuickWriteTargetCombo.SelectedValue = settings.WriteTarget;
-		CompactModeCheck.IsChecked = settings.CompactMode;
-		ContextEnabledCheck.IsChecked = settings.ContextEnabled;
-		ContextMessageLimitCombo.ItemsSource = new int[11]
+		ToneSettingCombo.ItemsSource = new[]
 		{
-			0, 3, 5, 8, 10, 12, 15, 20, 30, 40,
-			60
+			new { Code = "natural", Name = "Tự nhiên" },
+			new { Code = "polite", Name = "Lịch sự" },
+			new { Code = "casual", Name = "Thân mật" }
 		};
+		ToneSettingCombo.SelectedValue = settings.Tone;
+		SelectionButtonCheck.IsChecked = settings.SelectionButtonEnabled;
+		DraftCheck.IsChecked = settings.DraftTranslateEnabled;
+		FastReplaceCheck.IsChecked = settings.FastReplaceOutgoing;
+		AutoCopyQuickCheck.IsChecked = settings.AutoCopyQuickResult;
+		NumberCheck.IsChecked = settings.NumberCheckEnabled;
+		ContextEnabledCheck.IsChecked = settings.ContextEnabled;
+		ContextMessageLimitCombo.ItemsSource = new int[9] { 3, 5, 8, 10, 12, 15, 20, 30, 40 };
 		ContextMessageLimitCombo.SelectedItem = settings.ContextMessageLimit;
 		if (ContextMessageLimitCombo.SelectedItem == null)
 		{
 			ContextMessageLimitCombo.SelectedItem = 12;
 		}
+		BackgroundCheck.IsChecked = settings.BackgroundContextEnabled;
+		TradeTermsCheck.IsChecked = settings.TradeTermsEnabled;
 		GlossaryBox.Text = settings.GlossaryText;
-		AddOptimizationSection(settings);
-		ClipboardCaptureRadio.IsChecked = settings.CaptureMode == "clipboard";
-		SelectionCaptureRadio.IsChecked = settings.CaptureMode != "clipboard";
 		_loading = false;
-		UpdateSmartFields();
 		UpdateExperienceFields();
 		RefreshCredentialState();
 		RefreshShortcutPreview();
-		UpdateConnectionFields();
 		SelectTab(settings.IsConfigured);
-	}
-
-	private void AddOptimizationSection(AppSettings settings)
-	{
-		try
-		{
-			StackPanel stackPanel = new StackPanel();
-			stackPanel.Children.Add(new TextBlock
-			{
-				Text = "Tối ưu & chi phí",
-				FontSize = 15.0,
-				FontWeight = FontWeights.SemiBold,
-				Margin = new Thickness(0.0, 0.0, 0.0, 4.0)
-			});
-			_costSummary = new TextBlock
-			{
-				TextWrapping = TextWrapping.Wrap,
-				FontSize = 11.0,
-				Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush"),
-				Margin = new Thickness(0.0, 0.0, 0.0, 8.0)
-			};
-			stackPanel.Children.Add(_costSummary);
-			foreach (OptimizationOptions.Option option in OptimizationOptions.All)
-			{
-				StackPanel stackPanel2 = new StackPanel();
-				stackPanel2.Children.Add(new TextBlock
-				{
-					Text = option.Label,
-					TextWrapping = TextWrapping.Wrap
-				});
-				stackPanel2.Children.Add(new TextBlock
-				{
-					Text = option.Cost,
-					FontSize = 11.0,
-					Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush"),
-					TextWrapping = TextWrapping.Wrap
-				});
-				CheckBox box = new CheckBox
-				{
-					IsChecked = option.Get(settings),
-					Content = stackPanel2,
-					Margin = new Thickness(0.0, 3.0, 0.0, 3.0)
-				};
-				box.Click += delegate
-				{
-					if (option.Key == "contact" && box.IsChecked == true && !_current.ContactMemoryEnabled && MessageBox.Show("Bật nhớ dài hạn theo từng người?\n\nMSTrans sẽ lưu một ghi chú ngắn cho mỗi người chat (xưng hô, tên, thuật ngữ, vài thông tin đã nói rõ), tóm tắt từ chính các tin bạn đã dịch (thêm 1 yêu cầu nhỏ tới OpenAI sau ~6 lượt dịch). Ghi chú lưu trên máy này, mã hoá theo tài khoản Windows, tự xoá sau 90 ngày; không lưu số điện thoại, số tài khoản, OTP, mật khẩu.", "MSTrans · Nhớ theo người", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-					{
-						box.IsChecked = false;
-					}
-					RefreshCostSummary();
-				};
-				stackPanel.Children.Add(box);
-				_optionBoxes.Add((box, option));
-			}
-			ShortcutPanel.Children.Add(new Border
-			{
-				Background = (System.Windows.Media.Brush)FindResource("CardBrush"),
-				CornerRadius = new CornerRadius(12.0),
-				Padding = new Thickness(17.0),
-				Margin = new Thickness(0.0, 0.0, 0.0, 12.0),
-				Child = stackPanel
-			});
-			RefreshCostSummary();
-		}
-		catch (Exception error)
-		{
-			DiagnosticLog.Error("settings.optimization_section", error);
-		}
-	}
-
-	private void RefreshCostSummary()
-	{
-		if (_costSummary == null)
-		{
-			return;
-		}
-		AppSettings appSettings = _current.Clone();
-		foreach (var optionBox in _optionBoxes)
-		{
-			var (checkBox, _) = optionBox;
-			optionBox.Option.Set(appSettings, checkBox.IsChecked == true);
-		}
-		_costSummary.Text = OptimizationOptions.CostSummary(appSettings);
 	}
 
 	private static void SetCheckboxes(ShortcutBinding binding, CheckBox ctrl, CheckBox alt, CheckBox shift, CheckBox win)
@@ -243,12 +137,6 @@ public partial class SettingsWindow : Window
 		return (Brush)FindResource(key);
 	}
 
-	private void Connection_Checked(object sender, RoutedEventArgs e)
-	{
-		UpdateConnectionFields();
-		Credential_Changed(sender, e);
-	}
-
 	private void Credential_Changed(object sender, RoutedEventArgs e)
 	{
 		if (!_loading && ConnectionStatusText != null)
@@ -262,39 +150,7 @@ public partial class SettingsWindow : Window
 	{
 		bool flag = !string.IsNullOrWhiteSpace(_current.OpenAiKey);
 		SavedKeyText.Text = (flag ? "API key đã lưu trên máy. MSTrans tự dùng lại mỗi lần mở." : ((!string.IsNullOrWhiteSpace(_current.ProtectedOpenAiKey)) ? "Windows không mở được key đã lưu. Hãy nhập lại trên tài khoản Windows này." : "Chưa có API key. Nhập một lần rồi bấm Lưu kết nối AI."));
-		SavedGatewayTokenText.Text = (string.IsNullOrEmpty(_current.GatewayToken) ? "Chưa có mã Gateway." : "Mã Gateway đã lưu và được tự khôi phục.");
 		RemoveKeyButton.IsEnabled = !string.IsNullOrEmpty(_current.ProtectedOpenAiKey);
-	}
-
-	private void UpdateConnectionFields()
-	{
-		if (DirectFields != null && GatewayFields != null)
-		{
-			DirectFields.IsEnabled = DirectRadio.IsChecked == true;
-			GatewayFields.IsEnabled = GatewayRadio.IsChecked == true;
-			DirectFields.Visibility = ((DirectRadio.IsChecked != true) ? Visibility.Collapsed : Visibility.Visible);
-			GatewayFields.Visibility = ((GatewayRadio.IsChecked != true) ? Visibility.Collapsed : Visibility.Visible);
-		}
-	}
-
-	private void SmartEnabledChanged(object sender, RoutedEventArgs e)
-	{
-		if (!_loading && SmartModifiersPanel != null && SmartKeyRow != null)
-		{
-			UpdateSmartFields();
-			UpdateExperienceFields();
-			ErrorText.Text = "";
-		}
-	}
-
-	private void UpdateSmartFields()
-	{
-		if (SmartModifiersPanel != null && SmartKeyRow != null)
-		{
-			bool valueOrDefault = SmartTranslateCheck.IsChecked == true;
-			SmartModifiersPanel.IsEnabled = valueOrDefault;
-			SmartKeyRow.IsEnabled = valueOrDefault;
-		}
 	}
 
 	private void Experience_Changed(object sender, RoutedEventArgs e)
@@ -307,33 +163,20 @@ public partial class SettingsWindow : Window
 
 	private void UpdateExperienceFields()
 	{
-		if (SelectionButtonCheck != null && ConversationKeyRow != null && ContextMessageLimitCombo != null)
+		if (ContextMessageLimitCombo != null && BackgroundCheck != null)
 		{
-			bool valueOrDefault = QuickTranslateCheck.IsChecked == true;
-			CheckBox selectionButtonCheck = SelectionButtonCheck;
-			bool flag = (AutoCopyQuickCheck.IsEnabled = valueOrDefault);
-			bool isEnabled = flag;
-			selectionButtonCheck.IsEnabled = isEnabled;
-			FastReplaceCheck.IsEnabled = valueOrDefault && SmartTranslateCheck.IsChecked == true;
-			QuickReadTargetCombo.IsEnabled = valueOrDefault;
-			QuickWriteTargetCombo.IsEnabled = valueOrDefault;
-			CompactModeCheck.IsEnabled = valueOrDefault;
-			Grid conversationKeyRow = ConversationKeyRow;
-			flag = (ConversationModifiersPanel.IsEnabled = ConversationEnabledCheck.IsChecked == true);
-			isEnabled = flag;
-			conversationKeyRow.IsEnabled = isEnabled;
-			ContextMessageLimitCombo.IsEnabled = ContextEnabledCheck.IsChecked == true;
+			bool context = ContextEnabledCheck.IsChecked == true;
+			ContextMessageLimitCombo.IsEnabled = context;
+			BackgroundCheck.IsEnabled = context;
 		}
 	}
 
 	private void ShortcutModifierChanged(object sender, RoutedEventArgs e)
 	{
-		if (!_loading && ReadCtrl != null && WriteCtrl != null && SmartCtrl != null)
+		if (!_loading && ReadCtrl != null && WriteCtrl != null)
 		{
 			ReadModifiers(_readShortcut, ReadCtrl, ReadAlt, ReadShift, ReadWin);
 			ReadModifiers(_writeShortcut, WriteCtrl, WriteAlt, WriteShift, WriteWin);
-			ReadModifiers(_smartShortcut, SmartCtrl, SmartAlt, SmartShift, SmartWin);
-			ReadModifiers(_conversationShortcut, ConversationCtrl, ConversationAlt, ConversationShift, ConversationWin);
 			RefreshShortcutPreview();
 			ErrorText.Text = "";
 		}
@@ -351,23 +194,13 @@ public partial class SettingsWindow : Window
 	{
 		ReadShortcutPreview.Text = _readShortcut.Display;
 		WriteShortcutPreview.Text = _writeShortcut.Display;
-		SmartShortcutPreview.Text = _smartShortcut.Display;
-		ConversationShortcutPreview.Text = _conversationShortcut.Display;
-		if (_captureButton != ConversationKeyButton)
-		{
-			ConversationKeyButton.Content = (Enum.TryParse<Key>(_conversationShortcut.MainKey, out var result) ? ShortcutBinding.KeyLabel(result) : "Chọn phím");
-		}
 		if (_captureButton != ReadKeyButton)
 		{
-			ReadKeyButton.Content = (Enum.TryParse<Key>(_readShortcut.MainKey, out var result2) ? ShortcutBinding.KeyLabel(result2) : "Chọn phím");
+			ReadKeyButton.Content = (Enum.TryParse<Key>(_readShortcut.MainKey, out var result) ? ShortcutBinding.KeyLabel(result) : "Chọn phím");
 		}
 		if (_captureButton != WriteKeyButton)
 		{
-			WriteKeyButton.Content = (Enum.TryParse<Key>(_writeShortcut.MainKey, out var result3) ? ShortcutBinding.KeyLabel(result3) : "Chọn phím");
-		}
-		if (_captureButton != SmartKeyButton)
-		{
-			SmartKeyButton.Content = (Enum.TryParse<Key>(_smartShortcut.MainKey, out var result4) ? ShortcutBinding.KeyLabel(result4) : "Chọn phím");
+			WriteKeyButton.Content = (Enum.TryParse<Key>(_writeShortcut.MainKey, out var result2) ? ShortcutBinding.KeyLabel(result2) : "Chọn phím");
 		}
 	}
 
@@ -379,16 +212,6 @@ public partial class SettingsWindow : Window
 	private void WriteKeyButton_Click(object sender, RoutedEventArgs e)
 	{
 		BeginCapture(WriteKeyButton);
-	}
-
-	private void SmartKeyButton_Click(object sender, RoutedEventArgs e)
-	{
-		BeginCapture(SmartKeyButton);
-	}
-
-	private void ConversationKeyButton_Click(object sender, RoutedEventArgs e)
-	{
-		BeginCapture(ConversationKeyButton);
 	}
 
 	private void BeginCapture(Button button)
@@ -408,7 +231,6 @@ public partial class SettingsWindow : Window
 		}
 		Key key = ((e.Key == Key.System) ? e.SystemKey : e.Key);
 		e.Handled = true;
-		bool flag;
 		switch (key)
 		{
 		case Key.Escape:
@@ -423,36 +245,20 @@ public partial class SettingsWindow : Window
 		case Key.RightCtrl:
 		case Key.LeftAlt:
 		case Key.RightAlt:
-			flag = true;
-			break;
-		default:
-			flag = false;
-			break;
-		}
-		if (flag)
-		{
 			return;
 		}
 		if (!ShortcutBinding.IsAllowedKey(key))
 		{
-			ErrorText.Text = "Phím này không phù hợp. Hãy chọn chữ, số, F1–F12 hoặc dấu.";
+			ErrorText.Text = "Phím này không phù hợp. Hãy chọn chữ, số, F1–F11 hoặc dấu.";
 			return;
 		}
 		if (sender == ReadKeyButton)
 		{
 			_readShortcut.MainKey = key.ToString();
 		}
-		else if (sender == WriteKeyButton)
-		{
-			_writeShortcut.MainKey = key.ToString();
-		}
-		else if (sender == ConversationKeyButton)
-		{
-			_conversationShortcut.MainKey = key.ToString();
-		}
 		else
 		{
-			_smartShortcut.MainKey = key.ToString();
+			_writeShortcut.MainKey = key.ToString();
 		}
 		_captureButton = null;
 		RefreshShortcutPreview();
@@ -470,61 +276,34 @@ public partial class SettingsWindow : Window
 
 	private void Defaults_Click(object sender, RoutedEventArgs e)
 	{
-		_readShortcut = ShortcutBinding.ReadDefault();
-		_writeShortcut = ShortcutBinding.WriteDefault();
-		_smartShortcut = ShortcutBinding.SmartDefault();
-		_conversationShortcut = ShortcutBinding.ConversationDefault();
-		_loading = true;
-		SetCheckboxes(_readShortcut, ReadCtrl, ReadAlt, ReadShift, ReadWin);
-		SetCheckboxes(_writeShortcut, WriteCtrl, WriteAlt, WriteShift, WriteWin);
-		SetCheckboxes(_smartShortcut, SmartCtrl, SmartAlt, SmartShift, SmartWin);
-		SetCheckboxes(_conversationShortcut, ConversationCtrl, ConversationAlt, ConversationShift, ConversationWin);
-		_loading = false;
-		_captureButton = null;
-		RefreshShortcutPreview();
-		ErrorText.Text = "";
+		UseShortcuts(ShortcutBinding.ReadDefault(), ShortcutBinding.WriteDefault());
 	}
 
 	private void FunctionKeys_Click(object sender, RoutedEventArgs e)
 	{
-		_readShortcut = new ShortcutBinding
+		UseShortcuts(new ShortcutBinding
 		{
 			Ctrl = false,
 			Alt = false,
 			MainKey = "F1"
-		};
-		_writeShortcut = new ShortcutBinding
+		}, new ShortcutBinding
 		{
 			Ctrl = false,
 			Alt = false,
 			MainKey = "F2"
-		};
-		_smartShortcut = new ShortcutBinding
-		{
-			Ctrl = false,
-			Alt = false,
-			MainKey = "F3"
-		};
-		_conversationShortcut = new ShortcutBinding
-		{
-			Ctrl = false,
-			Alt = false,
-			MainKey = "F4"
-		};
+		});
+	}
+
+	private void UseShortcuts(ShortcutBinding read, ShortcutBinding write)
+	{
+		_readShortcut = read;
+		_writeShortcut = write;
 		_loading = true;
 		SetCheckboxes(_readShortcut, ReadCtrl, ReadAlt, ReadShift, ReadWin);
 		SetCheckboxes(_writeShortcut, WriteCtrl, WriteAlt, WriteShift, WriteWin);
-		SetCheckboxes(_smartShortcut, SmartCtrl, SmartAlt, SmartShift, SmartWin);
-		SetCheckboxes(_conversationShortcut, ConversationCtrl, ConversationAlt, ConversationShift, ConversationWin);
-		CheckBox smartTranslateCheck = SmartTranslateCheck;
-		bool? flag = (ConversationEnabledCheck.IsChecked = true);
-		bool? isChecked = flag;
-		smartTranslateCheck.IsChecked = isChecked;
 		_loading = false;
 		_captureButton = null;
 		RefreshShortcutPreview();
-		UpdateSmartFields();
-		UpdateExperienceFields();
 		ErrorText.Text = "";
 	}
 
@@ -538,22 +317,13 @@ public partial class SettingsWindow : Window
 		if (!_readShortcut.TryGetNative(out uint modifiers, out uint virtualKey, out string error))
 		{
 			SelectTab(shortcuts: true);
-			ErrorText.Text = "Đọc tin đến: " + error;
+			ErrorText.Text = "Đọc tin: " + error;
 			return;
 		}
 		if (!_writeShortcut.TryGetNative(out uint modifiers2, out uint virtualKey2, out string error2))
 		{
 			SelectTab(shortcuts: true);
-			ErrorText.Text = "Soạn tin đi: " + error2;
-			return;
-		}
-		bool valueOrDefault = SmartTranslateCheck.IsChecked == true;
-		uint modifiers3 = 0u;
-		uint virtualKey3 = 0u;
-		if (valueOrDefault && !_smartShortcut.TryGetNative(out modifiers3, out virtualKey3, out string error3))
-		{
-			SelectTab(shortcuts: true);
-			ErrorText.Text = "Smart Translate: " + error3;
+			ErrorText.Text = "Soạn tin: " + error2;
 			return;
 		}
 		if (modifiers == modifiers2 && virtualKey == virtualKey2)
@@ -562,54 +332,26 @@ public partial class SettingsWindow : Window
 			ErrorText.Text = "Phím Đọc tin và Soạn tin cần khác nhau.";
 			return;
 		}
-		if (valueOrDefault && ((modifiers3 == modifiers && virtualKey3 == virtualKey) || (modifiers3 == modifiers2 && virtualKey3 == virtualKey2)))
-		{
-			SelectTab(shortcuts: true);
-			ErrorText.Text = "Smart Translate cần một tổ hợp phím riêng.";
-			return;
-		}
 		AppSettings appSettings = _current.Clone();
 		try
 		{
-			appSettings.ConversationShortcut = _conversationShortcut.Clone();
-			appSettings.ConversationTranslateEnabled = ConversationEnabledCheck.IsChecked == true;
-			if (appSettings.ConversationTranslateEnabled)
-			{
-				if (!_conversationShortcut.TryGetNative(out uint modifiers4, out uint virtualKey4, out string error4))
-				{
-					ErrorText.Text = "Dịch hội thoại: " + error4;
-					return;
-				}
-				if ((modifiers4 == modifiers && virtualKey4 == virtualKey) || (modifiers4 == modifiers2 && virtualKey4 == virtualKey2) || (valueOrDefault && modifiers4 == modifiers3 && virtualKey4 == virtualKey3))
-				{
-					ErrorText.Text = "Dịch hội thoại cần phím riêng, khác Smart / Đọc / Soạn.";
-					return;
-				}
-			}
 			appSettings.ReadShortcut = _readShortcut.Clone();
 			appSettings.WriteShortcut = _writeShortcut.Clone();
-			appSettings.SmartShortcut = _smartShortcut.Clone();
-			appSettings.SmartTranslateEnabled = valueOrDefault;
-			appSettings.FastReplaceOutgoing = FastReplaceCheck.IsChecked == true;
-			appSettings.AutoTranslateOnCapture = AutoTranslateCheck.IsChecked == true;
-			appSettings.ChatToolbarEnabled = false;
-			appSettings.QuickTranslateEnabled = QuickTranslateCheck.IsChecked == true;
-			appSettings.SelectionButtonEnabled = SelectionButtonCheck.IsChecked == true;
-			appSettings.AutoCopyQuickResult = AutoCopyQuickCheck.IsChecked == true;
 			appSettings.ReadTarget = (QuickReadTargetCombo.SelectedItem as Language)?.Code ?? "vi";
 			appSettings.WriteTarget = (QuickWriteTargetCombo.SelectedItem as Language)?.Code ?? "en";
-			appSettings.CompactMode = CompactModeCheck.IsChecked == true;
+			appSettings.Tone = (ToneSettingCombo.SelectedValue as string) ?? "natural";
+			appSettings.SelectionButtonEnabled = SelectionButtonCheck.IsChecked == true;
+			appSettings.DraftTranslateEnabled = DraftCheck.IsChecked == true;
+			appSettings.FastReplaceOutgoing = FastReplaceCheck.IsChecked == true;
+			appSettings.AutoCopyQuickResult = AutoCopyQuickCheck.IsChecked == true;
+			appSettings.NumberCheckEnabled = NumberCheck.IsChecked == true;
 			appSettings.ContextEnabled = ContextEnabledCheck.IsChecked == true;
 			appSettings.ContextMessageLimit = ((ContextMessageLimitCombo.SelectedItem is int num) ? num : 12);
+			appSettings.BackgroundContextEnabled = BackgroundCheck.IsChecked == true;
+			appSettings.TradeTermsEnabled = TradeTermsCheck.IsChecked == true;
 			appSettings.GlossaryText = GlossaryBox.Text.Trim();
-			appSettings.CaptureMode = ((ClipboardCaptureRadio.IsChecked == true) ? "clipboard" : "selection");
-			foreach (var optionBox in _optionBoxes)
-			{
-				var (checkBox, _) = optionBox;
-				optionBox.Option.Set(appSettings, checkBox.IsChecked == true);
-			}
 			appSettings.Normalize();
-			string text = ((_activateAll != null) ? _activateAll(appSettings) : _activateShortcuts(appSettings.ReadShortcut, appSettings.WriteShortcut, appSettings.SmartShortcut, appSettings.SmartTranslateEnabled));
+			string text = ((_activateAll != null) ? _activateAll(appSettings) : _activateShortcuts(appSettings.ReadShortcut, appSettings.WriteShortcut));
 			if (text != null)
 			{
 				_suspendShortcuts?.Invoke();
@@ -639,15 +381,7 @@ public partial class SettingsWindow : Window
 	{
 		ErrorText.Text = "";
 		AppSettings appSettings = _current.Clone();
-		appSettings.ConnectionMode = ((GatewayRadio.IsChecked == true) ? "gateway" : "direct");
-		appSettings.GatewayUrl = GatewayUrlBox.Text.Trim();
-		if (appSettings.ConnectionMode == "gateway" && (!AssistantClient.TryGatewayAddress(appSettings.GatewayUrl, out Uri _) || (string.IsNullOrWhiteSpace(GatewayTokenBox.Password) && string.IsNullOrWhiteSpace(appSettings.GatewayToken))))
-		{
-			SelectTab(shortcuts: false);
-			ErrorText.Text = "Kiểm tra URL HTTPS/localhost và mã truy cập Gateway.";
-			return false;
-		}
-		if (requireKey && appSettings.ConnectionMode == "direct" && string.IsNullOrWhiteSpace(OpenAiKeyBox.Password) && string.IsNullOrWhiteSpace(appSettings.OpenAiKey))
+		if (requireKey && string.IsNullOrWhiteSpace(OpenAiKeyBox.Password) && string.IsNullOrWhiteSpace(appSettings.OpenAiKey))
 		{
 			SelectTab(shortcuts: false);
 			ErrorText.Text = "Nhập API key trước khi lưu kết nối.";
@@ -656,18 +390,13 @@ public partial class SettingsWindow : Window
 		try
 		{
 			string text = OpenAiKeyBox.Password.Trim();
-			string text2 = GatewayTokenBox.Password.Trim();
 			if (text.Length > 0 && text != appSettings.OpenAiKey)
 			{
 				appSettings.ProtectedOpenAiKey = TransLinguaWindows.SecretProtector.Protect(text);
 			}
-			if (text2.Length > 0 && text2 != appSettings.GatewayToken)
-			{
-				appSettings.ProtectedGatewayToken = TransLinguaWindows.SecretProtector.Protect(text2);
-			}
 			_persistSettings(appSettings);
 			AppSettings appSettings2 = _reloadSettings();
-			if (appSettings2.ProtectedOpenAiKey != appSettings.ProtectedOpenAiKey || appSettings2.OpenAiKey != appSettings.OpenAiKey || appSettings2.ProtectedGatewayToken != appSettings.ProtectedGatewayToken || appSettings2.GatewayToken != appSettings.GatewayToken)
+			if (appSettings2.ProtectedOpenAiKey != appSettings.ProtectedOpenAiKey || appSettings2.OpenAiKey != appSettings.OpenAiKey)
 			{
 				throw new InvalidOperationException("Không xác minh được key đã lưu.");
 			}
@@ -758,5 +487,4 @@ public partial class SettingsWindow : Window
 	{
 		base.DialogResult = false;
 	}
-
 }

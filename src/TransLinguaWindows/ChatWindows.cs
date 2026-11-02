@@ -41,8 +41,6 @@ public static class ChatWindows
 
 	private delegate bool EnumCallback(nint handle, nint parameter);
 
-	public static volatile bool ExtraAppsEnabled;
-
 	[DllImport("user32.dll")]
 	public static extern nint GetForegroundWindow();
 
@@ -106,18 +104,6 @@ public static class ChatWindows
 		case "whatsapp":
 		case "whatsapp.root":
 			return "whatsapp";
-		case "telegram":
-			if (!ExtraAppsEnabled)
-			{
-				return null;
-			}
-			return "telegram";
-		case "messenger":
-			if (!ExtraAppsEnabled)
-			{
-				return null;
-			}
-			return "messenger";
 		default:
 			return null;
 		}
@@ -125,13 +111,7 @@ public static class ChatWindows
 
 	public static string LabelFor(string appId)
 	{
-		return appId switch
-		{
-			"zalo" => "Zalo", 
-			"telegram" => "Telegram", 
-			"messenger" => "Messenger", 
-			_ => "WhatsApp", 
-		};
+		return (appId == "zalo") ? "Zalo" : "WhatsApp";
 	}
 
 	private static string? ProcessName(uint processId)
@@ -192,7 +172,7 @@ public static class ChatWindows
 		GetWindowThreadProcessId(handle, out var processId);
 		uint chatPid = processId;
 		string id;
-		if ((object)previous != null && previous.Handle == handle && previous.WindowProcessId == processId && previous.ChatProcessId == processId && (ExtraAppsEnabled || previous.AppId == "zalo" || previous.AppId == "whatsapp"))
+		if ((object)previous != null && previous.Handle == handle && previous.WindowProcessId == processId && previous.ChatProcessId == processId && (previous.AppId == "zalo" || previous.AppId == "whatsapp"))
 		{
 			id = previous.AppId;
 		}
@@ -257,11 +237,13 @@ public static class ChatWindows
 		{
 			for (int j = 1; j <= 3; j++)
 			{
-				if (GetAncestor(WindowFromPoint(new Point
+				nint top = GetAncestor(WindowFromPoint(new Point
 				{
 					X = region.Left + region.Width * j / 4,
 					Y = region.Top + region.Height * i / 4
-				}), 2u) != chat.Handle)
+				}), 2u);
+				// MSTrans's popup and chip are left out of screen captures, so they hide nothing from a screen copy.
+				if (top != chat.Handle && !CaptureExclusion.IsExcluded(top))
 				{
 					return false;
 				}
@@ -333,12 +315,6 @@ public static class ChatWindows
 	{
 		long num = ((IntPtr)GetWindowLongPtrW(handle, -20)).ToInt64();
 		SetWindowLongPtrW(handle, -20, new IntPtr(num | 0x8000000 | 0x80));
-	}
-
-	public static void DarkTitleBar(Window window)
-	{
-		int value = 1;
-		DwmSetWindowAttribute(new WindowInteropHelper(window).Handle, 20, ref value, 4);
 	}
 
 	public static bool HasNonActivatingStyle(nint handle)

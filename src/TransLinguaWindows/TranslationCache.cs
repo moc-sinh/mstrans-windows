@@ -8,7 +8,7 @@ namespace TransLinguaWindows;
 
 public sealed class TranslationCache
 {
-	public sealed record Entry(AssistantResult Result, ChatContextSnapshot Context, string ContextLabel, bool Pretranslated = false);
+	public sealed record Entry(AssistantResult Result, ChatContextSnapshot Context, string ContextLabel);
 
 	private sealed class Node
 	{

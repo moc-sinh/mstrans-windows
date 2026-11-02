@@ -56,7 +56,7 @@ public sealed class SelectionTranslateWindow : PassiveWindow
 			TextTrimming = TextTrimming.CharacterEllipsis,
 			MaxWidth = 126.0
 		};
-		string text = (settings.SmartTranslateEnabled ? settings.SmartShortcut.Display : (selection.IsOutgoing ? settings.WriteShortcut.Display : settings.ReadShortcut.Display));
+		string text = (selection.IsOutgoing ? settings.WriteShortcut.Display : settings.ReadShortcut.Display);
 		_translate.ToolTip = (selection.IsOutgoing ? ("Ô soạn · dịch sang " + name + " · phím " + text) : ("Tin đang chọn · dịch sang " + name + " · phím " + text));
 		AutomationProperties.SetHelpText(_translate, _translate.ToolTip?.ToString() ?? "");
 	}
@@ -87,7 +87,7 @@ public sealed class SelectionTranslateWindow : PassiveWindow
 			TextTrimming = TextTrimming.CharacterEllipsis,
 			MaxWidth = 126.0
 		};
-		string key = settings.SmartTranslateEnabled ? settings.SmartShortcut.Display : (outgoing ? settings.WriteShortcut.Display : settings.ReadShortcut.Display);
+		string key = outgoing ? settings.WriteShortcut.Display : settings.ReadShortcut.Display;
 		_translate.ToolTip = "Dịch đoạn vừa bôi đen sang " + name + " · phím " + key;
 		AutomationProperties.SetHelpText(_translate, _translate.ToolTip?.ToString() ?? "");
 	}
